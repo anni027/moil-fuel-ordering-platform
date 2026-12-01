@@ -1,0 +1,23 @@
+# Render blueprint for a public TEST deployment with demo data. Not for production use with real customers:
+# production needs an encrypted persistent disk plus a separate backup store (see docs/SECURITY.md).
+services:
+  - type: web
+    name: moil-fuel-app
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    healthCheckPath: /api/meta
+    disk:
+      name: moil-data
+      mountPath: /data
+      sizeGB: 5
+    envVars:
+      - { key: NODE_ENV, value: production }
+      - { key: TRUST_PROXY, value: "true" }
+      - { key: DATA_DIR, value: /data }
+      - { key: BACKUP_DIR, value: /backup }   # demo only: ephemeral container storage. Use BACKUP_S3_* for real use.
+      - { key: APP_SECRET, generateValue: true }
+      - { key: BACKUP_KEY, generateValue: true }
+      - { key: COMPANY_TPIN, value: "SET-ME" }
+      - { key: SEED_DEMO, value: "true" }                # demo data for testing
+      - { key: ALLOW_DEMO_IN_PROD, value: "true" }       # remove both lines when you go live
