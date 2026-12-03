@@ -21,8 +21,8 @@ export function createApp({ db, backup }) {
     contentSecurityPolicy: {
       useDefaults: false,
       directives: {
-        defaultSrc: ["'self'"], scriptSrc: ["'self'", ...(config.captcha.mode === 'turnstile' ? ['https://challenges.cloudflare.com'] : [])], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'blob:'],
-        fontSrc: ["'self'", 'data:'], connectSrc: ["'self'"], frameSrc: ["'self'", ...(config.captcha.mode === 'turnstile' ? ['https://challenges.cloudflare.com'] : [])], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"], frameAncestors: ["'none'"],
+        defaultSrc: ["'self'"], scriptSrc: ["'self'", ...(config.captcha.mode === 'turnstile' ? ['https://challenges.cloudflare.com'] : [])], styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'], imgSrc: ["'self'", 'data:', 'blob:'],
+        fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'], connectSrc: ["'self'"], frameSrc: ["'self'", ...(config.captcha.mode === 'turnstile' ? ['https://challenges.cloudflare.com'] : [])], objectSrc: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"], frameAncestors: ["'none'"],
       },
     },
     hsts: isProd ? { maxAge: 31536000, includeSubDomains: true, preload: false } : false,

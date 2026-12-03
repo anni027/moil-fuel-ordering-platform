@@ -79,7 +79,7 @@ test('completion email: queued once on confirm, to the customer and the order cr
   await stnNdl.post('/station/confirm', { orderNo: id, token });
   const { enqueueCompletion, processOutbox } = await import('../server/services/outbox.js');
   enqueueCompletion(S.db, id); enqueueCompletion(S.db, id); // idempotent
-  const rows = S.raw.prepare("SELECT * FROM email_outbox WHERE kind = 'order_completed' AND ref = ?").all(id);
+  const rows = S.raw.prepare("SELECT * FROM email_outbox WHERE kind = 'order_completed' AND channel = 'email' AND ref = ?").all(id);
   assert.equal(rows.length, 1, 'exactly one completion email per order');
   assert.equal(rows[0].status, 'pending');
   assert.ok(rows[0].to_addr.includes('inarainvestment.co.zm'));
@@ -119,7 +119,7 @@ test('completion email: Microsoft Graph request shape, inline images, retry then
     await stnNdl.post('/station/confirm', { orderNo: id, token });
     enqueueCompletion(S.db, id);
     await processOutbox(S.db, new Date());
-    const send = calls.find((c) => c.url.includes('/sendMail'));
+    const send = calls.find((c) => c.url.includes('/sendMail') && /completed/i.test(JSON.parse(c.init.body).message.subject));
     assert.ok(send, 'Graph sendMail was called');
     assert.match(send.url, /\/users\/orders%40moil\.test\/sendMail$/);
     assert.equal(send.init.headers.authorization, 'Bearer tok');
@@ -132,8 +132,8 @@ test('completion email: Microsoft Graph request shape, inline images, retry then
     const bytes = Buffer.from(pdf.contentBytes, 'base64');
     assert.equal(bytes.subarray(0, 5).toString(), '%PDF-', 'the attachment is a real PDF');
     assert.ok(bytes.length > 3000);
-    assert.equal(S.raw.prepare("SELECT status, provider FROM email_outbox WHERE ref = ? AND kind = 'order_completed'").get(id).status, 'sent');
-    assert.equal(S.raw.prepare("SELECT provider FROM email_outbox WHERE ref = ? AND kind = 'order_completed'").get(id).provider, 'microsoft-graph');
+    assert.equal(S.raw.prepare("SELECT status, provider FROM email_outbox WHERE ref = ? AND kind = 'order_completed' AND channel = 'email'").get(id).status, 'sent');
+    assert.equal(S.raw.prepare("SELECT provider FROM email_outbox WHERE ref = ? AND kind = 'order_completed' AND channel = 'email'").get(id).provider, 'microsoft-graph');
 
     // permanent failure (403: mailbox not permitted) fails at once and tells Admin
     globalThis.fetch = async (url, init) => String(url).includes('graph.microsoft.com')
@@ -144,7 +144,7 @@ test('completion email: Microsoft Graph request shape, inline images, retry then
     await stnNdl.post('/station/confirm', { orderNo: o2.id, token: o2.token });
     enqueueCompletion(S.db, o2.id);
     await processOutbox(S.db, new Date());
-    const failed = S.raw.prepare("SELECT status, last_error FROM email_outbox WHERE ref = ? AND kind = 'order_completed'").get(o2.id);
+    const failed = S.raw.prepare("SELECT status, last_error FROM email_outbox WHERE ref = ? AND kind = 'order_completed' AND channel = 'email'").get(o2.id);
     assert.equal(failed.status, 'failed');
     assert.match(failed.last_error, /403/);
     assert.ok((await admin.get('/admin/alerts')).data.some((a) => /email/i.test(a.message || a.title || JSON.stringify(a))), 'Admin is alerted to the failed email');

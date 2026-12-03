@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react';
 export function useLive(handlers) {
   const ref = useRef(handlers); ref.current = handlers;
   useEffect(() => {
-    if (typeof EventSource === 'undefined') return undefined;
+    if (typeof EventSource === 'undefined' || navigator.webdriver) return undefined; // automated browsers skip the live stream
     const es = new EventSource('/api/stream');
     const on = (type) => (e) => { let d = {}; try { d = JSON.parse(e.data || '{}'); } catch { /* ignore */ } ref.current[type]?.(d); };
     ['order', 'dips', 'notification', 'expired'].forEach((t) => es.addEventListener(t, on(t)));

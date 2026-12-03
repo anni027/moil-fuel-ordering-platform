@@ -59,6 +59,7 @@ export function num(v, { min = -Infinity, max = Infinity, label = 'Value', int =
 }
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const email = (v) => str(v, { max: 160, min: 3, label: 'Email', pattern: EMAIL_RE }).toLowerCase();
+export const normPhone = (v) => String(v || '').replace(/[^\d]/g, '');
 export const oneOf = (v, list, label = 'Value') => {
   if (!list.includes(v)) throw bad(`${label} must be one of: ${list.join(', ')}`);
   return v;

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { api, post, put, patch } from './api.js';
-import { Card, Chip, Empty, Err, Field, Kpi, Loading, Modal, Table, Tabs, day, dt, go, litres, num, useAction, useLoad, useToast, zmk } from './ui.jsx';
+import { Bar, Card, Chip, Empty, Err, Field, Kpi, Loading, Modal, Table, Tabs, day, dt, go, litres, num, useAction, useConfirm, useLoad, useToast, zmk } from './ui.jsx';
 import { InvoiceView, ReceiptView } from './Docs.jsx';
 import { Ledger, TempPassword } from './Customer.jsx';
 import Security from './AdminSecurity.jsx';
@@ -8,20 +8,20 @@ import { ProofPanel } from './Capture.jsx';
 import { useLiveReload } from './live.js';
 import { TanksDips, EmailLog } from './AdminDips.jsx';
 
-export default function Admin({ path }) {
+export default function Admin({ user, path }) {
   const nav = [
     { to: '/', label: 'Overview' }, { to: '/orders', label: 'Orders' }, { to: '/customers', label: 'Customers' }, { to: '/stations', label: 'Stations & Stock' }, { to: '/dips', label: 'Tanks & Dips' },
     { section: 'Accounting' }, { to: '/accounting', label: 'Accounting' }, { to: '/ledger', label: 'Ledger' },
-    { section: 'Administration' }, { to: '/emails', label: 'Email log' }, { to: '/users', label: 'Users' }, { to: '/security', label: 'Security & Backup' }, { to: '/audit', label: 'Audit log' },
+    { section: 'Administration' }, { to: '/emails', label: 'Notifications' }, { to: '/users', label: 'Users & Roles' }, { to: '/security', label: 'Security & Backup' }, { to: '/audit', label: 'Audit log' },
   ];
   let m; let view = <Overview />; let title = 'Overview';
   if (path === '/orders') { view = <Orders />; title = 'All Orders'; }
   else if (path === '/customers') { view = <Customers />; title = 'Customers'; }
   else if (path === '/stations') { view = <Stations />; title = 'Stations & Stock'; }
   else if (path === '/dips') { view = <TanksDips />; title = 'Tanks, Dip Charts & Schedules'; }
-  else if (path === '/emails') { view = <EmailLog />; title = 'Email log'; }
+  else if (path === '/emails') { view = <EmailLog />; title = 'Notifications (Email & WhatsApp)'; }
   else if (path === '/ledger') { view = <Ledger admin />; title = 'Ledger'; }
-  else if (path === '/users') { view = <Users />; title = 'Users'; }
+  else if (path === '/users') { view = <Users user={user} />; title = 'Users & Roles'; }
   else if (path === '/security') { view = <Security />; title = 'Security & Backup Centre'; }
   else if (path === '/audit') { view = <Audit />; title = 'Audit log'; }
   else if ((m = path.match(/^\/accounting\/invoice\/(.+)$/))) { view = <InvoiceView id={decodeURIComponent(m[1])} back="/accounting" />; title = 'Invoice'; }
@@ -30,26 +30,32 @@ export default function Admin({ path }) {
   return { nav, view, title };
 }
 
-// ---------- tiny SVG charts ----------
+// ---------- SVG charts (gradient fills, separable hues) ----------
 function Bars({ data, a, b, la, lb }) {
   const max = Math.max(1, ...data.map((d) => Math.max(d[a], d[b])));
   const W = 560, H = 170, bw = W / data.length;
   return (
-    <svg viewBox={`0 0 ${W} ${H + 24}`} width="100%" role="img" aria-label={`${la} and ${lb} by month`}>
+    <svg viewBox={`0 0 ${W} ${H + 26}`} width="100%" role="img" aria-label={`${la} and ${lb} by month`}>
+      <defs>
+        <linearGradient id="gA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#ff7a3c" /><stop offset="1" stopColor="#e0470f" /></linearGradient>
+        <linearGradient id="gB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#4d82ff" /><stop offset="1" stopColor="#1c3f9e" /></linearGradient>
+      </defs>
+      {[0.25, 0.5, 0.75, 1].map((g) => <line key={g} x1="0" x2={W} y1={H - g * H} y2={H - g * H} stroke="#efeae0" strokeWidth="1" />)}
       {data.map((d, i) => <g key={d.month}>
-        <rect x={i * bw + 6} y={H - (d[a] / max) * H} width={bw / 2 - 7} height={(d[a] / max) * H} fill="#ff4f00" rx="3"><title>{d.month} {la}: {zmk(d[a], 0)}</title></rect>
-        <rect x={i * bw + bw / 2} y={H - (d[b] / max) * H} width={bw / 2 - 7} height={(d[b] / max) * H} fill="#12104a" rx="3"><title>{d.month} {lb}: {zmk(d[b], 0)}</title></rect>
-        <text x={i * bw + bw / 2} y={H + 16} fontSize="10" textAnchor="middle" fill="#6a6a84">{d.month.slice(2)}</text></g>)}
-      <g fontSize="11" fill="#6a6a84"><rect x="0" y="0" width="10" height="10" fill="#ff4f00" /><text x="14" y="9">{la}</text><rect x="90" y="0" width="10" height="10" fill="#12104a" /><text x="104" y="9">{lb}</text></g>
+        <rect x={i * bw + 6} y={H - (d[a] / max) * H} width={bw / 2 - 7} height={(d[a] / max) * H} fill="url(#gA)" rx="3"><title>{d.month} {la}: {zmk(d[a], 0)}</title></rect>
+        <rect x={i * bw + bw / 2} y={H - (d[b] / max) * H} width={bw / 2 - 7} height={(d[b] / max) * H} fill="url(#gB)" rx="3"><title>{d.month} {lb}: {zmk(d[b], 0)}</title></rect>
+        <text x={i * bw + bw / 2} y={H + 17} fontSize="10" textAnchor="middle" fill="#9a97a6" fontFamily="IBM Plex Mono, monospace">{d.month.slice(2)}</text></g>)}
+      <g fontSize="11" fill="#6c6a78"><rect x="0" y="0" width="11" height="11" rx="2" fill="url(#gA)" /><text x="16" y="9">{la}</text><rect x="96" y="0" width="11" height="11" rx="2" fill="url(#gB)" /><text x="112" y="9">{lb}</text></g>
     </svg>
   );
 }
 
 function Overview() {
   const { data, error, reload } = useLoad(() => api('/admin/overview'));
-  const toast = useToast();
   if (error) return <Err error={error} retry={reload} />; if (!data) return <Loading />;
   const k = data.accounting.kpis;
+  const stations = [...data.stations].sort((x, y) => (y.diesel + y.petrol) - (x.diesel + x.petrol));
+  const clients = [...(data.customers || [])].sort((x, y) => y.finance.credit.zmk.available - x.finance.credit.zmk.available);
   return (
     <>
       {data.alerts.length > 0 && <div className="alert warn"><b>{data.alerts.length} open alert(s)</b>{data.alerts.slice(0, 3).map((a) => <div key={a.id}>{dt(a.ts)}: {a.message}</div>)}<a href="#/security">Review in Security & Backup</a></div>}
@@ -60,8 +66,23 @@ function Overview() {
       </div>
       <div className="grid g2">
         <Card title="Revenue vs collected (12 months)"><Bars data={data.accounting.series} a="revenue" b="collected" la="Revenue" lb="Collected" /></Card>
-        <Card title="Station stock" flush><Table cols={[{ h: 'Station', f: (s) => s.name }, { h: 'Diesel', num: 1, f: (s) => `${num(s.diesel)} / ${num(s.dieselCap)}` }, { h: 'Petrol', num: 1, f: (s) => `${num(s.petrol)} / ${num(s.petrolCap)}` }]} rows={data.stations.map((s) => ({ ...s, id: s.code }))} /></Card>
+        <Card title="Station fuel ranking (litres in tank)">
+          {stations.map((s) => { const total = s.diesel + s.petrol, cap = s.dieselCap + s.petrolCap; return (
+            <div key={s.code} className="mb"><div className="row between"><b>{s.name}</b><span className="mono muted">{num(total)} L</span></div><Bar value={total} max={cap} tone={total / cap < 0.15 ? 'bad' : ''} /></div>
+          ); })}
+        </Card>
       </div>
+      <Card title="Client credit & payment demographics" className="mt" flush>
+        <Table onRow={(c) => go('/customers')} cols={[
+          { h: 'Organisation', f: (c) => <><b>{c.company}</b><div className="muted">{c.contact}</div></> },
+          { h: 'Status', f: (c) => <Chip>{c.status}</Chip> },
+          { h: 'Credit available (ZMK)', num: 1, f: (c) => <b style={{ color: c.finance.credit.zmk.available > 0 ? 'var(--green)' : 'var(--red)' }}>{num(c.finance.credit.zmk.available)}</b> },
+          { h: 'Litres available', num: 1, f: (c) => num(c.finance.credit.litres.available) },
+          { h: 'Paid to date', num: 1, f: (c) => zmk(c.finance.credit.zmk.approvedPayments, 0) },
+          { h: 'Outstanding', num: 1, f: (c) => zmk(c.finance.receivables, 0) },
+          { h: 'Overdue', num: 1, f: (c) => c.finance.overdue > 0 ? <b style={{ color: 'var(--red)' }}>{zmk(c.finance.overdue, 0)}</b> : '-' },
+        ]} rows={clients.map((c) => ({ ...c, id: c.id }))} empty="No customers yet." />
+      </Card>
     </>
   );
 }
@@ -71,7 +92,9 @@ function Orders() {
   const { data, error, reload } = useLoad(() => api('/orders' + (status ? `?status=${encodeURIComponent(status)}` : '')), [status]);
   useLiveReload(reload, ['order']);
   const [sel, setSel] = useState(null); const [busy, run] = useAction();
+  const [ask, confirmModal] = useConfirm();
   const o = sel && data?.find((x) => x.id === sel);
+  const cancel = async (order) => { const reason = await ask({ title: `Cancel ${order.id}`, body: 'This releases the reserved credit and invalidates the OTP. The customer is notified.', input: { label: 'Reason for cancelling', placeholder: 'e.g. Customer request' }, confirmLabel: 'Cancel order', danger: true }); if (reason) run(async () => { await post(`/orders/${order.id}/cancel`, { reason }); setSel(null); reload(); }, 'Cancelled'); };
   return (
     <>
       <div className="row mb"><select value={status} onChange={(e) => setStatus(e.target.value)} style={{ maxWidth: 260 }}><option value="">All statuses</option>{['Created - Awaiting Collection', 'Approved - Awaiting Collection', 'Collected', 'Cancelled'].map((s) => <option key={s}>{s}</option>)}</select></div>
@@ -82,9 +105,10 @@ function Orders() {
         <div className="row mt wrap">
           {!o.approved && o.status.includes('Awaiting') && <button className="btn" disabled={busy} onClick={() => run(async () => { await post(`/orders/${o.id}/approve`); reload(); }, 'Order approved')}>Approve order</button>}
           {o.otpLocked && <button className="btn ghost" disabled={busy} onClick={() => run(async () => { await post(`/orders/${o.id}/unlock-otp`); reload(); }, 'OTP unlocked')}>Unlock OTP</button>}
-          {o.status.includes('Awaiting') && <button className="btn danger" disabled={busy} onClick={() => { const reason = prompt('Reason for cancelling?'); if (reason) run(async () => { await post(`/orders/${o.id}/cancel`, { reason }); setSel(null); reload(); }, 'Cancelled'); }}>Cancel order</button>}
+          {o.status.includes('Awaiting') && <button className="btn danger" disabled={busy} onClick={() => cancel(o)}>Cancel order</button>}
         </div>
       </Modal>}
+      {confirmModal}
     </>
   );
 }
@@ -96,7 +120,7 @@ function Customers() {
   if (error) return <Err error={error} retry={reload} />; if (!data) return <Loading />;
   const k = (s, set) => (n) => (e) => set({ ...s, [n]: e.target.value });
   const create = (e) => { e.preventDefault(); run(async () => { const r = await post('/admin/customers', { ...add, creditZmk: Number(add.creditZmk || 0), creditLitres: Number(add.creditLitres || 0), paymentTermsDays: Number(add.paymentTermsDays || 30) }); setAdd(null); setTemp({ ...r, email: add.email }); reload(); }); };
-  const saveEdit = (e) => { e.preventDefault(); run(async () => { await patch('/admin/customers/' + edit.id, { creditZmk: Number(edit.creditZmk), creditLitres: Number(edit.creditLitres), paymentTermsDays: Number(edit.paymentTermsDays), status: edit.status, phone: edit.phone, contact: edit.contact, location: edit.location, products: edit.products }); setEdit(null); reload(); }, 'Customer updated'); };
+  const saveEdit = (e) => { e.preventDefault(); run(async () => { await patch('/admin/customers/' + edit.id, { creditZmk: Number(edit.creditZmk), creditLitres: Number(edit.creditLitres), paymentTermsDays: Number(edit.paymentTermsDays), status: edit.status, blacklistReason: edit.blacklistReason || '', phone: edit.phone, contact: edit.contact, location: edit.location, products: edit.products }); setEdit(null); reload(); }, 'Customer updated'); };
   const a = k(add, setAdd); const ed = k(edit, setEdit);
   return (
     <>
@@ -118,9 +142,10 @@ function Customers() {
         <div className="grid g2 mb"><div><h3>Live credit position</h3><dl className="kv"><dt>ZMK used</dt><dd>{zmk(edit.finance.credit.zmk.used)}</dd><dt>Open orders</dt><dd>{zmk(edit.finance.credit.zmk.reserved)}</dd><dt>Approved payments</dt><dd>{zmk(edit.finance.credit.zmk.approvedPayments)}</dd><dt>Pending (not counted)</dt><dd>{zmk(edit.finance.credit.pendingPayments.amount)}</dd></dl></div><div><h3>Rates</h3>{edit.prices.length ? edit.prices.map((p) => <div key={p.product}>{p.product}: <b>{zmk(p.bulkRate)}</b> (negotiated)</div>) : <span className="muted">Standard bulk rates. Set overrides in Accounting, Pricing.</span>}</div></div>
         <form onSubmit={saveEdit} className="grid g2">
           <Field label="Credit limit (ZMK)"><input type="number" min="0" value={edit.creditZmk} onChange={ed('creditZmk')} /></Field><Field label="Credit limit (litres)"><input type="number" min="0" value={edit.creditLitres} onChange={ed('creditLitres')} /></Field>
-          <Field label="Payment terms (days)"><input type="number" min="0" max="180" value={edit.paymentTermsDays} onChange={ed('paymentTermsDays')} /></Field><Field label="Account status"><select value={edit.status} onChange={ed('status')}>{['Active', 'Suspended', 'Pending First Login'].map((s) => <option key={s}>{s}</option>)}</select></Field>
+          <Field label="Payment terms (days)"><input type="number" min="0" max="180" value={edit.paymentTermsDays} onChange={ed('paymentTermsDays')} /></Field><Field label="Account status"><select value={edit.status} onChange={ed('status')}>{['Active', 'Suspended', 'Blacklisted', 'Pending First Login'].map((s) => <option key={s}>{s}</option>)}</select></Field>
           <Field label="Products enabled"><select value={edit.products} onChange={ed('products')}><option>Diesel, Petrol</option><option>Diesel</option><option>Petrol</option><option>Petrol, Diesel</option></select></Field><Field label="Phone"><input value={edit.phone} onChange={ed('phone')} /></Field>
-          <div className="row"><button className="btn" disabled={busy}>Save changes</button></div>
+          {edit.status === 'Blacklisted' && <div style={{ gridColumn: '1 / -1' }}><div className="alert bad"><b>Blacklisting blocks this organisation</b>They cannot sign in, book fuel, or collect at any station. Existing signed-in users are signed out. A reason is required and audited.</div><Field label="Blacklist reason (required)"><input value={edit.blacklistReason || ''} onChange={ed('blacklistReason')} maxLength={300} placeholder="e.g. Repeated failed payments / fraud investigation" /></Field></div>}
+          <div className="row"><button className="btn" disabled={busy || (edit.status === 'Blacklisted' && !(edit.blacklistReason || '').trim())}>Save changes</button></div>
         </form></Modal>}
       {temp && <TempPassword r={temp} onClose={() => setTemp(null)} />}
     </>
@@ -143,25 +168,36 @@ function StationEvents({ code, onClose }) {
   return <Modal title={`Stock log ${code}`} onClose={onClose} wide>{!data ? <Loading /> : <Table cols={[{ h: 'Date', f: (e) => day(e.date) }, { h: 'Product', f: (e) => e.product }, { h: 'Type', f: (e) => e.type }, { h: 'Litres', num: 1, f: (e) => num(e.litres) }, { h: 'Note', f: (e) => e.note }, { h: 'By', f: (e) => e.by }]} rows={data} />}</Modal>;
 }
 
-function Users() {
+function Users({ user }) {
+  const superAdmin = !!user?.superAdmin;
   const { data, error, reload } = useLoad(() => api('/admin/users'));
   const { data: plants } = useLoad(() => api('/plants'));
   const [add, setAdd] = useState(null); const [temp, setTemp] = useState(null); const [busy, run] = useAction(); const [role, setRole] = useState('');
+  const [ask, confirmModal] = useConfirm();
   if (error) return <Err error={error} retry={reload} />; if (!data) return <Loading />;
   const rows = role ? data.filter((u) => u.role === role) : data;
   const act = (u, path, msg, body) => run(async () => { const r = await post(`/admin/users/${u.id}/${path}`, body); if (r?.tempPassword) setTemp({ ...r, email: u.email }); reload(); }, msg);
+  const confirmAct = async (u, path, msg, title, body) => { const ok = await ask({ title, body, confirmLabel: 'Confirm' }); if (ok) act(u, path, msg); };
+  const canManage = (u) => u.role !== 'admin' || superAdmin;
+  const roleLabel = (u) => u.role === 'admin' ? (u.subRole === 'Super Admin' ? <><span className="badge-super">Super Admin</span></> : 'Admin') : `${u.role}${u.subRole ? ' | ' + u.subRole : ''}`;
   return (
     <>
-      <div className="row between mb wrap"><select value={role} onChange={(e) => setRole(e.target.value)} style={{ maxWidth: 220 }}><option value="">All roles</option><option value="admin">Admin</option><option value="customer">Customer</option><option value="station">Station</option></select><button className="btn" onClick={() => setAdd({ role: 'Station Manager', station: plants?.[0]?.code })}>Add station user</button></div>
-      <Card flush><Table cols={[{ h: 'Name', f: (u) => <><b>{u.name}</b><div className="muted">{u.email}</div></> }, { h: 'Role', f: (u) => `${u.role}${u.subRole ? ' | ' + u.subRole : ''}` }, { h: 'Where', f: (u) => u.stationCode || u.customerId || '' }, { h: '2FA', f: (u) => u.totpEnabled ? <Chip tone="ok">On</Chip> : <Chip tone="warn">Off</Chip> }, { h: 'Status', f: (u) => u.locked ? <Chip tone="bad">Locked</Chip> : <Chip tone={u.status === 'active' ? 'ok' : 'bad'}>{u.status}</Chip> }, { h: 'Last login', f: (u) => dt(u.lastLoginAt) },
-        { h: 'Actions', f: (u) => <div className="row gap-s wrap">{u.locked && <button className="btn sm ghost" onClick={() => act(u, 'unlock', 'Unlocked')}>Unlock</button>}<button className="btn sm ghost" onClick={() => confirm(`Issue a new temporary password for ${u.email}? They will be signed out.`) && act(u, 'reset-password')}>Reset password</button>{u.totpEnabled && <button className="btn sm ghost" onClick={() => confirm(`Reset 2FA for ${u.email}?`) && act(u, 'reset-mfa', '2FA reset')}>Reset 2FA</button>}{u.role !== 'admin' && <button className="btn sm danger" onClick={() => act(u, 'status', 'Updated', { status: u.status === 'active' ? 'suspended' : 'active' })}>{u.status === 'active' ? 'Suspend' : 'Reactivate'}</button>}</div> }]} rows={rows} /></Card>
-      {add && <Modal title="Add station user" onClose={() => setAdd(null)}>
-        <form className="grid" onSubmit={(e) => { e.preventDefault(); run(async () => { const r = await post('/admin/users/station', add); setAdd(null); setTemp({ ...r, email: add.email }); reload(); }); }}>
-          <Field label="Full name"><input value={add.name || ''} onChange={(e) => setAdd({ ...add, name: e.target.value })} required /></Field><Field label="Email"><input type="email" value={add.email || ''} onChange={(e) => setAdd({ ...add, email: e.target.value })} required /></Field>
-          <Field label="Phone"><input value={add.phone || ''} onChange={(e) => setAdd({ ...add, phone: e.target.value })} /></Field>
-          <div className="grid g2"><Field label="Station"><select value={add.station} onChange={(e) => setAdd({ ...add, station: e.target.value })}>{plants?.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}</select></Field><Field label="Role"><select value={add.role} onChange={(e) => setAdd({ ...add, role: e.target.value })}><option>Station Manager</option><option>Employee</option></select></Field></div>
-          <button className="btn" disabled={busy}>Create user</button></form></Modal>}
+      {!superAdmin && <div className="alert info"><b>You are an Admin.</b> You manage station staff and customer accounts. Only a Super Admin can create or manage other Admins.</div>}
+      <div className="row between mb wrap">
+        <select value={role} onChange={(e) => setRole(e.target.value)} style={{ maxWidth: 220 }}><option value="">All roles</option><option value="admin">Admin</option><option value="customer">Customer</option><option value="station">Station</option></select>
+        <div className="row gap-s wrap">{superAdmin && <button className="btn navy" onClick={() => setAdd({ kind: 'admin' })}>Add admin</button>}<button className="btn" onClick={() => setAdd({ kind: 'station', role: 'Station Manager', station: plants?.[0]?.code })}>Add station user</button></div>
+      </div>
+      <Card flush><Table cols={[{ h: 'Name', f: (u) => <><b>{u.name}</b><div className="muted">{u.email}</div></> }, { h: 'Role', f: roleLabel }, { h: 'Where', f: (u) => u.stationCode || u.customerId || '' }, { h: '2FA', f: (u) => u.totpEnabled ? <Chip tone="ok">On</Chip> : <Chip tone="warn">Off</Chip> }, { h: 'Status', f: (u) => u.locked ? <Chip tone="bad">Locked</Chip> : <Chip tone={u.status === 'active' ? 'ok' : 'bad'}>{u.status}</Chip> }, { h: 'Last login', f: (u) => dt(u.lastLoginAt) },
+        { h: 'Actions', f: (u) => canManage(u) ? <div className="row gap-s wrap">{u.locked && <button className="btn sm ghost" onClick={() => act(u, 'unlock', 'Unlocked')}>Unlock</button>}<button className="btn sm ghost" onClick={() => confirmAct(u, 'reset-password', undefined, 'Reset password', `Issue a new temporary password for ${u.email}? They will be signed out.`)}>Reset password</button>{u.totpEnabled && <button className="btn sm ghost" onClick={() => confirmAct(u, 'reset-mfa', '2FA reset', 'Reset two-factor', `Reset 2FA for ${u.email}? They will enrol again at next sign-in.`)}>Reset 2FA</button>}{u.role !== 'admin' && <button className="btn sm danger" onClick={() => act(u, 'status', 'Updated', { status: u.status === 'active' ? 'suspended' : 'active' })}>{u.status === 'active' ? 'Suspend' : 'Reactivate'}</button>}</div> : <span className="muted">Super Admin only</span> }]} rows={rows} /></Card>
+      {add && <Modal title={add.kind === 'admin' ? 'Add an Admin' : 'Add station user'} onClose={() => setAdd(null)}>
+        <form className="grid" onSubmit={(e) => { e.preventDefault(); run(async () => { const r = await post(add.kind === 'admin' ? '/admin/users/admin' : '/admin/users/station', add); setAdd(null); setTemp({ ...r, email: add.email }); reload(); }); }}>
+          {add.kind === 'admin' && <div className="alert info">Admins manage stations, customers, pricing and payments. They cannot create other Admins — only a Super Admin can.</div>}
+          <Field label="Full name"><input value={add.name || ''} onChange={(e) => setAdd({ ...add, name: e.target.value })} required /></Field><Field label="Login email"><input type="email" value={add.email || ''} onChange={(e) => setAdd({ ...add, email: e.target.value })} required /></Field>
+          <Field label="Phone (also a login ID)"><input value={add.phone || ''} onChange={(e) => setAdd({ ...add, phone: e.target.value })} /></Field>
+          {add.kind === 'station' && <div className="grid g2"><Field label="Station"><select value={add.station} onChange={(e) => setAdd({ ...add, station: e.target.value })}>{plants?.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}</select></Field><Field label="Role"><select value={add.role} onChange={(e) => setAdd({ ...add, role: e.target.value })}><option>Station Manager</option><option>Employee</option></select></Field></div>}
+          <button className="btn" disabled={busy}>Create {add.kind === 'admin' ? 'admin' : 'user'}</button></form></Modal>}
       {temp && <TempPassword r={temp} onClose={() => setTemp(null)} />}
+      {confirmModal}
     </>
   );
 }
@@ -225,11 +261,13 @@ function AcctPayments() {
   const [status, setStatus] = useState('Pending Approval');
   const { data, error, reload } = useLoad(() => api('/payments' + (status ? `?status=${encodeURIComponent(status)}` : '')), [status]);
   const [busy, run] = useAction();
-  const approve = (p) => confirm(`Approve ${zmk(p.amount)} from ${p.company}?\nThis increases their credit and issues a receipt. Only approve after checking the proof against the bank statement.`) && run(async () => { await post(`/payments/${p.id}/approve`); reload(); }, 'Approved. Receipt issued and credit updated.');
-  const reject = (p) => { const reason = prompt('Reason for rejecting (the customer will see this)?'); if (reason) run(async () => { await post(`/payments/${p.id}/reject`, { reason }); reload(); }, 'Rejected'); };
+  const [ask, confirmModal] = useConfirm();
+  const approve = async (p) => { const ok = await ask({ title: 'Approve payment', body: `Approve ${zmk(p.amount)} from ${p.company}? This increases their credit and issues a receipt. Only approve after checking the proof against the bank statement.`, confirmLabel: 'Approve & issue receipt' }); if (ok) run(async () => { await post(`/payments/${p.id}/approve`); reload(); }, 'Approved. Receipt issued and credit updated.'); };
+  const reject = async (p) => { const reason = await ask({ title: 'Reject payment', body: `Reject ${zmk(p.amount)} from ${p.company}? The customer will see your reason.`, input: { label: 'Reason for rejecting', placeholder: 'e.g. Amount does not match the bank statement' }, confirmLabel: 'Reject payment', danger: true }); if (reason) run(async () => { await post(`/payments/${p.id}/reject`, { reason }); reload(); }, 'Rejected'); };
   return <>
     <div className="row mb"><select value={status} onChange={(e) => setStatus(e.target.value)} style={{ maxWidth: 240 }}><option value="Pending Approval">Pending approval</option><option value="">All payments</option><option>Approved</option><option>Rejected</option></select></div>
     <Err error={error} retry={reload} />{!data ? <Loading /> : <Card flush><Table cols={[{ h: 'Date', f: (p) => day(p.date) }, { h: 'Customer', f: (p) => p.company }, { h: 'Reference', f: (p) => p.reference }, { h: 'Amount', num: 1, f: (p) => <b>{zmk(p.amount)}</b> }, { h: 'Proof', f: (p) => p.hasProof ? <a href={`/api/payments/${p.id}/proof`} target="_blank" rel="noreferrer">{p.proofName || 'View'}</a> : <span className="muted">none</span> }, { h: 'Status', f: (p) => <Chip>{p.status}</Chip> }, { h: '', f: (p) => p.status === 'Pending Approval' ? <div className="row gap-s"><button className="btn sm ok" disabled={busy} onClick={() => approve(p)}>Approve</button><button className="btn sm danger" disabled={busy} onClick={() => reject(p)}>Reject</button></div> : p.receiptId ? <a href={'#/accounting/receipt/' + p.receiptId}>{p.receiptId}</a> : <span className="muted">{p.rejectReason}</span> }]} rows={data} empty="Nothing waiting." /></Card>}
+    {confirmModal}
   </>;
 }
 function AcctReceipts() {
@@ -241,9 +279,11 @@ function AcctPricing() {
   const { data, error, reload } = useLoad(() => api('/admin/pricing'));
   const { data: custs } = useLoad(() => api('/admin/customers'));
   const [busy, run] = useAction(); const [edit, setEdit] = useState({}); const [ov, setOv] = useState({ customerId: '', product: 'Diesel', bulkRate: '' });
+  const [ask, confirmModal] = useConfirm();
   if (error) return <Err error={error} retry={reload} />; if (!data) return <Loading />;
   const val = (p, k) => edit[p.product]?.[k] ?? p[k];
   const setP = (p, k, v) => setEdit({ ...edit, [p.product]: { ...edit[p.product], [k]: v } });
+  const removeOverride = async (o) => { const ok = await ask({ title: 'Remove rate override', body: `Return ${o.company} to the standard ${o.product} bulk rate?`, confirmLabel: 'Remove override', danger: true }); if (ok) run(async () => { await put(`/admin/pricing/customers/${o.customerId}/${o.product}`, { bulkRate: null }); reload(); }, 'Override removed'); };
   return (
     <>
       <div className="alert info"><b>Rates are locked per order.</b>Changing a rate affects new orders only. Bulk rate must not exceed the pump rate. Rates are treated as {'VAT-inclusive'} unless the setting is changed in Security.</div>
@@ -257,8 +297,41 @@ function AcctPricing() {
           <input type="number" step="0.01" placeholder="Bulk rate" value={ov.bulkRate} onChange={(e) => setOv({ ...ov, bulkRate: e.target.value })} style={{ maxWidth: 140 }} />
           <button className="btn" disabled={busy || !ov.customerId || !ov.bulkRate} onClick={() => run(async () => { await put(`/admin/pricing/customers/${ov.customerId}/${ov.product}`, { bulkRate: Number(ov.bulkRate) }); setOv({ ...ov, bulkRate: '' }); reload(); }, 'Override saved')}>Set override</button>
         </div>
-        <Table cols={[{ h: 'Customer', f: (o) => o.company }, { h: 'Product', f: (o) => o.product }, { h: 'Negotiated bulk rate', num: 1, f: (o) => zmk(o.bulkRate) }, { h: 'Updated', f: (o) => dt(o.updatedAt) }, { h: '', f: (o) => <button className="btn sm danger" onClick={() => confirm('Remove this override and return the customer to the standard bulk rate?') && run(async () => { await put(`/admin/pricing/customers/${o.customerId}/${o.product}`, { bulkRate: null }); reload(); }, 'Override removed')}>Remove</button> }]} rows={data.overrides.map((o) => ({ ...o, id: o.customerId + o.product }))} empty="No overrides. Everyone is on the standard bulk rate." />
+        <Table cols={[{ h: 'Customer', f: (o) => o.company }, { h: 'Product', f: (o) => o.product }, { h: 'Negotiated bulk rate', num: 1, f: (o) => zmk(o.bulkRate) }, { h: 'Updated', f: (o) => dt(o.updatedAt) }, { h: '', f: (o) => <button className="btn sm danger" onClick={() => removeOverride(o)}>Remove</button> }]} rows={data.overrides.map((o) => ({ ...o, id: o.customerId + o.product }))} empty="No overrides. Everyone is on the standard bulk rate." />
       </Card>
+      <StationRatesAdmin />
+      {confirmModal}
     </>
+  );
+}
+
+// Admin/Super Admin can publish a rate for any station (Station Managers do this from their own portal).
+function StationRatesAdmin() {
+  const { data: plants } = useLoad(() => api('/plants'));
+  const [code, setCode] = useState('');
+  const sc = code || plants?.[0]?.code;
+  const { data, reload } = useLoad(() => (sc ? api(`/stations/${sc}/rates`) : Promise.resolve([])), [sc]);
+  const [f, setF] = useState({}); const [busy, run] = useAction();
+  if (!plants) return null;
+  const row = (p) => (data || []).find((x) => x.product === p);
+  const val = (p, k) => f[p]?.[k] ?? row(p)?.[k] ?? '';
+  const set = (p, k, v) => setF({ ...f, [p]: { ...f[p], [k]: v } });
+  const save = (p) => run(async () => { await put(`/stations/${sc}/rates/${p}`, { pumpRate: Number(val(p, 'pumpRate')), bulkRate: Number(val(p, 'bulkRate')) }); setF({ ...f, [p]: undefined }); reload(); }, `${p} rate published for ${sc}`);
+  return (
+    <Card title="Station-published rates" className="mt" actions={<select value={sc} onChange={(e) => { setCode(e.target.value); setF({}); }} style={{ maxWidth: 240 }}>{plants.map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}</select>}>
+      <p className="muted" style={{ fontSize: 12, marginTop: 0 }}>A station rate overrides the standard rate for new orders at that station. Station Managers can also set this from their portal.</p>
+      <div className="grid g2">
+        {['Diesel', 'Petrol'].map((p) => (
+          <div key={p} className="card" style={{ boxShadow: 'none', background: 'var(--surface-2)' }}>
+            <div className="row between mb"><b>{p}</b>{row(p) ? <Chip tone="info">Station rate</Chip> : <Chip>Standard</Chip>}</div>
+            <div className="grid g2">
+              <Field label="Pump"><input type="number" step="0.01" value={val(p, 'pumpRate')} onChange={(e) => set(p, 'pumpRate', e.target.value)} placeholder="35.00" /></Field>
+              <Field label="Bulk"><input type="number" step="0.01" value={val(p, 'bulkRate')} onChange={(e) => set(p, 'bulkRate', e.target.value)} placeholder="32.50" /></Field>
+            </div>
+            <div className="row mt-s"><button className="btn sm" disabled={busy || !val(p, 'pumpRate') || !val(p, 'bulkRate')} onClick={() => save(p)}>Publish</button>{row(p) && <button className="btn sm ghost" disabled={busy} onClick={() => run(async () => { await api(`/stations/${sc}/rates/${p}`, { method: 'DELETE' }); reload(); }, 'Reset to standard')}>Reset</button>}</div>
+          </div>
+        ))}
+      </div>
+    </Card>
   );
 }

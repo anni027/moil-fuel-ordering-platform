@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 // change_log is what makes continuous backup and point-in-time restore possible:
 // nothing the app writes can bypass it, whichever code path wrote it.
 export const TRACKED = [
-  'users', 'customers', 'customer_prices', 'price_list', 'stations', 'orders', 'invoices', 'payments',
+  'users', 'customers', 'customer_prices', 'price_list', 'station_rates', 'stations', 'orders', 'invoices', 'payments',
   'receipts', 'stock_events', 'vehicles', 'settings', 'counters', 'audit_log', 'alerts',
   'delivery_proofs', 'email_outbox', 'tanks', 'dip_charts', 'dip_readings', 'station_schedule', 'notifications', 'reminder_log',
 ];
@@ -30,11 +30,18 @@ CREATE TABLE IF NOT EXISTS customers (
   id TEXT PRIMARY KEY, company TEXT NOT NULL, station_name TEXT, location TEXT, contact TEXT, email TEXT, phone TEXT,
   credit_zmk REAL NOT NULL DEFAULT 0, credit_litres REAL NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'Active', depot_code TEXT, products TEXT DEFAULT 'Diesel, Petrol',
-  payment_terms_days INTEGER NOT NULL DEFAULT 30, created_at TEXT NOT NULL
+  payment_terms_days INTEGER NOT NULL DEFAULT 30, created_at TEXT NOT NULL,
+  blacklist_reason TEXT, blacklisted_at TEXT
 );
 CREATE TABLE IF NOT EXISTS price_list (
   id TEXT PRIMARY KEY, product TEXT NOT NULL UNIQUE, pump_rate REAL NOT NULL, bulk_rate REAL NOT NULL,
   updated_at TEXT, updated_by TEXT
+);
+-- Station-published rates: a Station Manager (or Admin) sets the pump/bulk rate for their own station.
+-- Orders use the station rate when present, otherwise the global price_list. Customer overrides still win on bulk.
+CREATE TABLE IF NOT EXISTS station_rates (
+  id TEXT PRIMARY KEY, station_code TEXT NOT NULL, product TEXT NOT NULL, pump_rate REAL NOT NULL, bulk_rate REAL NOT NULL,
+  updated_at TEXT, updated_by TEXT, UNIQUE (station_code, product)
 );
 CREATE TABLE IF NOT EXISTS customer_prices (
   id TEXT PRIMARY KEY, customer_id TEXT NOT NULL, product TEXT NOT NULL, bulk_rate REAL NOT NULL,
@@ -117,7 +124,8 @@ CREATE TABLE IF NOT EXISTS delivery_proofs (
 CREATE TABLE IF NOT EXISTS email_outbox (
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, ref TEXT, to_addr TEXT NOT NULL, cc_addr TEXT, subject TEXT NOT NULL, html TEXT NOT NULL,
   attachments TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
-  next_attempt_at TEXT, last_error TEXT, sent_at TEXT, provider TEXT, created_at TEXT NOT NULL
+  next_attempt_at TEXT, last_error TEXT, sent_at TEXT, provider TEXT, created_at TEXT NOT NULL,
+  channel TEXT NOT NULL DEFAULT 'email', to_phone TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_status ON email_outbox(status, next_attempt_at);
 CREATE TABLE IF NOT EXISTS tanks (
@@ -156,7 +164,32 @@ export function openRaw(file) {
 
 export function migrate(db) {
   db.exec(SCHEMA);
+  migrateColumns(db);
+  // Reinstall change-capture triggers so they include any columns added above (existing DBs).
+  dropTriggers(db);
   installTriggers(db);
+  bootstrapSuperAdmin(db);
+}
+
+// Additive column migrations for databases created before a column existed. Idempotent.
+function migrateColumns(db) {
+  const add = (table, col, def) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+    if (!cols.some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  };
+  add('customers', 'blacklist_reason', 'TEXT');
+  add('customers', 'blacklisted_at', 'TEXT');
+  add('email_outbox', 'channel', "TEXT NOT NULL DEFAULT 'email'");
+  add('email_outbox', 'to_phone', 'TEXT');
+}
+
+// The first Admin becomes Super Admin (the role that can create and manage other Admins).
+// Runs once: only promotes when no Super Admin exists yet.
+function bootstrapSuperAdmin(db) {
+  const has = db.prepare("SELECT 1 FROM users WHERE role = 'admin' AND sub_role = 'Super Admin' LIMIT 1").get();
+  if (has) return;
+  const first = db.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at, id LIMIT 1").get();
+  if (first) db.prepare("UPDATE users SET sub_role = 'Super Admin' WHERE id = ?").run(first.id);
 }
 
 export function dropTriggers(db) {
@@ -195,7 +228,7 @@ export function installTriggers(db) {
 // no DDL, no PRAGMA, no ATTACH, and DELETE only on a short allowlist of tables.
 // (SQLite has no database users; on Postgres this is a dedicated role, see docs/SECURITY.md.)
 // ---------------------------------------------------------------------------------------------
-const DELETABLE = new Set(['sessions', 'vehicles', 'customer_prices', 'notifications']);
+const DELETABLE = new Set(['sessions', 'vehicles', 'customer_prices', 'station_rates', 'notifications']);
 const FORBIDDEN = /^\s*(create|drop|alter|attach|detach|pragma|vacuum|reindex|analyze|replace\s+into\s+sqlite_)/i;
 
 export function appFacade(raw) {

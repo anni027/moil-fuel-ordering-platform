@@ -3,18 +3,22 @@ import { api, post } from './api.js';
 import { Field, Logo, useAction } from './ui.jsx';
 
 const DEMO = [
-  ['Admin (2FA enrols on first login)', 'admin@moilzambia.com', 'Kasupe#Ops!2026'],
+  ['Super Admin (2FA enrols on first login)', 'admin@moilzambia.com', 'Kasupe#Ops!2026'],
+  ['Admin (operations)', 'ops.admin@moilzambia.com', 'Kasupe#Ops!2026'],
   ['Customer: Kabwe Fuels (Primary)', 'mwansa.kabaso@kabwefuels.co.zm', 'Lusaka#Fuel!2026'],
   ['Station: Lusaka Depot manager', 'grace.banda@moilzambia.com', 'Depot#Fuel!2026'],
 ];
 
 function Box({ children, note }) {
   return (
-    <div className="auth"><div className="box">
-      <div className="brand"><Logo /><div><b>MOIL ENERGIES</b><small>Zambia | B2B Fuel Ordering</small></div></div>
-      {note && <div className="alert info">{note}</div>}
-      {children}
-    </div></div>
+    <div className="auth">
+      <div className="scene" aria-hidden="true"><div className="aurora" /><div className="grid-lines" /><div className="grain" /></div>
+      <div className="box">
+        <div className="brand"><Logo /><div><b>MOIL ENERGIES</b><small>Zambia | B2B Fuel Command</small></div></div>
+        {note && <div className="alert info">{note}</div>}
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -54,7 +58,7 @@ function Login({ onDone, notice }) {
       <h1>Sign in</h1><p className="muted">Accounts are created by MOIL Admin. There is no self-registration.</p>
       {err && <div className="alert bad" role="alert">{err}</div>}
       <form onSubmit={submit} className="grid">
-        <Field label="Email"><input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></Field>
+        <Field label="Email or phone number"><input type="text" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.co.zm or +260 97…" required autoFocus /></Field>
         <Field label="Password"><input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
         {cap?.mode === 'builtin' && (
           <div>

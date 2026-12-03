@@ -16,9 +16,12 @@ Development with hot reload: `npm run dev:server` in one terminal and `npm run d
 
 ### Demo accounts (only when `SEED_DEMO=true`)
 
+Sign in with an **email address or a phone number** — both work as the login ID.
+
 | Role | Email | Password |
 |---|---|---|
-| Admin | admin@moilzambia.com | `Kasupe#Ops!2026` (2FA enrolment is forced at first sign-in) |
+| Super Admin (creates and manages Admins) | admin@moilzambia.com | `Kasupe#Ops!2026` (2FA enrolment is forced at first sign-in) |
+| Admin (operations; manages stations and customers) | ops.admin@moilzambia.com | `Kasupe#Ops!2026` |
 | Customer (Kabwe Fuels, Primary) | mwansa.kabaso@kabwefuels.co.zm | `Lusaka#Fuel!2026` |
 | Station (Lusaka Depot manager) | grace.banda@moilzambia.com | `Depot#Fuel!2026` |
 
@@ -43,9 +46,18 @@ Try this path: sign in as Kabwe Fuels, create an order for 90,000 L (it is block
 | Daily reminders to the Station Manager before each cut-off, at it, and an Admin alert if still missing; times set per station | `server/services/reminders.js`; Admin, Tanks & Dips, Reminder times |
 | Installable app for Android, iPhone, iPad and tablets (PWA) | Open the site in Chrome or Safari and choose Install or Add to Home Screen |
 | Server-side RBAC (customer sees own company, station manager own station, Admin all) | `server/perm.js`, enforced on every route |
+| Super Admin above Admin: only a Super Admin creates or manages Admin accounts; Admins manage station staff and customers | Admin, Users & Roles; `server/perm.js` `isSuperAdmin` |
+| Sign in with email **or phone number** as the unique login ID | `server/auth.js` `findByIdentifier` |
+| Blacklist an organisation (blocks sign-in, booking and collection; audited reason; reversible) | Admin, Customers; `server/services/admin.js` |
+| Station Manager publishes the fuel rate for their own station; Admin/Super Admin can set any station or the global rate | Station, Fuel Rates; Admin, Accounting, Pricing |
+| Email **and WhatsApp** notifications at booking (ticket + OTP), collection (signature + invoice) and payment approval (credit replenished) | `server/services/outbox.js`, `server/mail.js`; Admin, Notifications |
 | No self-registration; Admin creates B2B accounts | Admin, Customers |
 
 Details of every security control, including what is NOT covered, are in [docs/SECURITY.md](docs/SECURITY.md).
+
+The production backend, roles, collection flow, credit, notifications and delivery plan are in [docs/plan/README.md](docs/plan/README.md). That folder is the implementation contract; this prototype is the reference for the business rules, not the target architecture.
+
+Development of the replacement backend has started in [`platform/`](platform/README.md). It uses PostgreSQL and exposes `/api/v1` without changing how this prototype runs.
 
 ## Business rules worth knowing
 
@@ -84,9 +96,9 @@ Step by step for Microsoft 365 (Azure app registration, Mail.Send permission and
 
 ## Deploy
 
-1. **Any VM with Docker (recommended for real use):** set `.env`, set `DOMAIN`, run `docker compose up -d --build`. Caddy issues the certificate and serves TLS 1.3 only (`deploy/Caddyfile`).
+1. **Prototype on a test VM:** set `.env`, set `DOMAIN`, run `docker compose up -d --build`. Caddy issues the certificate and serves TLS 1.3 only (`deploy/Caddyfile`). Do not use this single-server setup for production.
 2. **Render test instance:** `render.yaml` is a blueprint that deploys with demo data on a persistent disk. Demo only.
-3. **Production hosting:** use a region in Zambia or South Africa (for example AWS af-south-1 Cape Town) with an encrypted volume for `DATA_DIR`, and S3 (`BACKUP_S3_*`) or a separate encrypted volume for backups. Keep `BACKUP_KEY` outside the app server.
+3. **Production hosting for the replacement:** see the [Zambia-first launch plan](docs/plan/14-africa-launch.md). Zambia is the primary; other countries are for approved disaster recovery only.
 
 The Docker, Compose, Caddy and Render files are written but were NOT run in the build environment (no Docker daemon was available). The app itself was run in production mode and tested.
 

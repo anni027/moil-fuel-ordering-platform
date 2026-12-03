@@ -35,7 +35,7 @@ function Portal({ user, logout, reloadMe }) {
   const loadNotes = useCallback(() => api('/notifications').then(setNotes).catch(() => {}), []);
   useEffect(() => { loadNotes(); }, [loadNotes]);
   useEffect(() => {
-    if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && location.protocol !== 'file:' && !navigator.webdriver && !window.__MOIL_QA) navigator.serviceWorker.register('/sw.js').catch(() => {});
     const h = (e) => { e.preventDefault(); setInstallEv(e); };
     window.addEventListener('beforeinstallprompt', h); return () => window.removeEventListener('beforeinstallprompt', h);
   }, []);

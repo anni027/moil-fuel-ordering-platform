@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { api, post, put } from './api.js';
-import { Card, Chip, Err, Field, Kpi, Loading, Modal, Table, Tabs, dt, downloadBlob, num, useAction, useLoad, useToast } from './ui.jsx';
+import { Card, Chip, Err, Field, Kpi, Loading, Modal, Table, Tabs, dt, downloadBlob, num, useAction, useConfirm, useLoad, useToast } from './ui.jsx';
 
 const bytes = (b) => (b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.round((b || 0) / 1e3) + ' KB');
 
@@ -101,11 +101,14 @@ function SessionsAlerts() {
   const o = useLoad(() => api('/admin/security/overview'));
   const al = useLoad(() => api('/admin/alerts'));
   const [busy, run] = useAction();
+  const [ask, confirmModal] = useConfirm();
   if (o.error) return <Err error={o.error} retry={o.reload} />; if (!o.data) return <Loading />;
+  const revoke = async (s) => { const ok = await ask({ title: 'Revoke session', body: `Sign out ${s.email} from this device?`, confirmLabel: 'Revoke', danger: true }); if (ok) run(async () => { await post(`/admin/sessions/${s.userId}/revoke`); o.reload(); }, 'Session revoked'); };
   return (
     <>
-      <Card title="Active sessions" flush><Table cols={[{ h: 'User', f: (s) => s.email }, { h: 'Role', f: (s) => s.role }, { h: 'IP', f: (s) => s.ip }, { h: 'Signed in', f: (s) => dt(s.createdAt) }, { h: 'Last seen', f: (s) => dt(s.lastSeenAt) }, { h: '', f: (s) => <button className="btn sm danger" disabled={busy} onClick={() => confirm(`Sign out ${s.email}?`) && run(async () => { await post(`/admin/sessions/${s.userId}/revoke`); o.reload(); }, 'Session revoked')}>Revoke</button> }]} rows={o.data.activeSessions.map((s) => ({ ...s, id: s.userId }))} /></Card>
+      <Card title="Active sessions" flush><Table cols={[{ h: 'User', f: (s) => s.email }, { h: 'Role', f: (s) => s.role }, { h: 'IP', f: (s) => s.ip }, { h: 'Signed in', f: (s) => dt(s.createdAt) }, { h: 'Last seen', f: (s) => dt(s.lastSeenAt) }, { h: '', f: (s) => <button className="btn sm danger" disabled={busy} onClick={() => revoke(s)}>Revoke</button> }]} rows={o.data.activeSessions.map((s) => ({ ...s, id: s.userId }))} /></Card>
       <Card title="Alerts" className="mt" flush>{al.data && <Table cols={[{ h: 'Time', f: (a) => dt(a.ts) }, { h: 'Level', f: (a) => <Chip tone={a.level === 'critical' ? 'bad' : a.level === 'warning' ? 'warn' : 'info'}>{a.level}</Chip> }, { h: 'Type', f: (a) => a.kind }, { h: 'Message', f: (a) => a.message }, { h: '', f: (a) => a.acknowledged ? <span className="muted">Acknowledged</span> : <button className="btn sm ghost" onClick={() => run(async () => { await post(`/admin/alerts/${a.id}/ack`); al.reload(); })}>Acknowledge</button> }]} rows={al.data} empty="No alerts. Good." />}</Card>
+      {confirmModal}
     </>
   );
 }

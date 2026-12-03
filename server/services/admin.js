@@ -3,7 +3,7 @@ import { createUserRecord } from '../auth.js';
 import { hashPassword } from '../crypto.js';
 import { randomPassword } from '../crypto.js';
 import { bad, conflict, forbidden, notFound, nowIso, nextSeq, num, str, email as vEmail, oneOf, round2, uid } from '../lib.js';
-import { CUSTOMER_SUB_ROLES, STATION_SUB_ROLES } from '../perm.js';
+import { CUSTOMER_SUB_ROLES, STATION_SUB_ROLES, isSuperAdmin } from '../perm.js';
 import { getSettings, setSetting, validateSetting, DEFAULTS } from '../settings.js';
 import { creditPosition } from './credit.js';
 import { customerFinanceSummary } from './finance.js';
@@ -56,7 +56,11 @@ export function updateCustomer(db, req, id, body) {
   const next = { ...c };
   if (body.creditZmk !== undefined) next.credit_zmk = num(body.creditZmk, { min: 0, max: 1e10, label: 'Credit limit (ZMK)' });
   if (body.creditLitres !== undefined) next.credit_litres = num(body.creditLitres, { min: 0, max: 1e9, label: 'Credit limit (litres)' });
-  if (body.status !== undefined) next.status = oneOf(body.status, ['Active', 'Suspended', 'Pending First Login'], 'Status');
+  if (body.status !== undefined) next.status = oneOf(body.status, ['Active', 'Suspended', 'Blacklisted', 'Pending First Login'], 'Status');
+  if (body.blacklistReason !== undefined) next.blacklist_reason = str(body.blacklistReason, { max: 300 });
+  if (next.status === 'Blacklisted' && !str(next.blacklist_reason, { max: 300 })) throw bad('A blacklist reason is required');
+  if (next.status !== 'Blacklisted') { next.blacklist_reason = null; next.blacklisted_at = null; }
+  else if (c.status !== 'Blacklisted') next.blacklisted_at = nowIso();
   if (body.paymentTermsDays !== undefined) next.payment_terms_days = num(body.paymentTermsDays, { min: 0, max: 180, int: true, label: 'Payment terms' });
   if (body.products !== undefined) {
     const list = (Array.isArray(body.products) ? body.products : String(body.products).split(',')).map((s) => s.trim()).filter(Boolean);
@@ -65,13 +69,14 @@ export function updateCustomer(db, req, id, body) {
   }
   for (const [k, col] of [['contact', 'contact'], ['phone', 'phone'], ['location', 'location'], ['stationName', 'station_name']]) if (body[k] !== undefined) next[col] = str(body[k], { max: 160 });
   db.transaction(() => {
-    db.prepare('UPDATE customers SET credit_zmk=?, credit_litres=?, status=?, payment_terms_days=?, products=?, contact=?, phone=?, location=?, station_name=? WHERE id=?')
-      .run(next.credit_zmk, next.credit_litres, next.status, next.payment_terms_days, next.products, next.contact, next.phone, next.location, next.station_name, id);
+    db.prepare('UPDATE customers SET credit_zmk=?, credit_litres=?, status=?, payment_terms_days=?, products=?, contact=?, phone=?, location=?, station_name=?, blacklist_reason=?, blacklisted_at=? WHERE id=?')
+      .run(next.credit_zmk, next.credit_litres, next.status, next.payment_terms_days, next.products, next.contact, next.phone, next.location, next.station_name, next.blacklist_reason ?? null, next.blacklisted_at ?? null, id);
     if (next.credit_zmk !== c.credit_zmk || next.credit_litres !== c.credit_litres)
       audit(db, actorOf(req), 'credit.limit_changed', 'customer', id, { zmk: [c.credit_zmk, next.credit_zmk], litres: [c.credit_litres, next.credit_litres] });
     if (next.status !== c.status) {
-      audit(db, actorOf(req), next.status === 'Suspended' ? 'customer.suspended' : 'customer.status_changed', 'customer', id, { from: c.status, to: next.status });
-      if (next.status === 'Suspended') db.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE customer_id = ?)').run(id);
+      const action = next.status === 'Blacklisted' ? 'customer.blacklisted' : next.status === 'Suspended' ? 'customer.suspended' : c.status === 'Blacklisted' ? 'customer.unblacklisted' : 'customer.status_changed';
+      audit(db, actorOf(req), action, 'customer', id, { from: c.status, to: next.status, reason: next.blacklist_reason || undefined });
+      if (next.status === 'Suspended' || next.status === 'Blacklisted') db.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE customer_id = ?)').run(id);
     }
     if (next.payment_terms_days !== c.payment_terms_days) audit(db, actorOf(req), 'customer.terms_changed', 'customer', id, { from: c.payment_terms_days, to: next.payment_terms_days });
   })();
@@ -124,6 +129,39 @@ export function setCustomerPrice(db, req, customerId, product, bulkRate) {
   return getPricing(db);
 }
 
+// --- station-published rates -----------------------------------------------------------------
+// A Station Manager publishes the pump/bulk rate for their own station; Admin/Super Admin can set any.
+export function getStationRates(db, stationCode) {
+  return db.prepare('SELECT product, pump_rate AS pumpRate, bulk_rate AS bulkRate, updated_at AS updatedAt, updated_by AS updatedBy FROM station_rates WHERE station_code = ? ORDER BY product').all(stationCode);
+}
+export function setStationRate(db, req, stationCode, product, body) {
+  oneOf(product, PRODUCTS, 'Product');
+  if (!db.prepare('SELECT 1 FROM stations WHERE id = ?').get(stationCode)) throw notFound('Station not found');
+  const u = req.user;
+  const isMgr = u.role === 'station' && u.station_code === stationCode && u.sub_role === 'Station Manager';
+  if (!(u.role === 'admin' || isMgr)) throw forbidden('Only this station’s Station Manager or an Admin can set its rates');
+  const pump = num(body.pumpRate, { min: 0.01, max: 10000, label: 'Pump rate' });
+  const bulk = num(body.bulkRate, { min: 0.01, max: 10000, label: 'Bulk rate' });
+  if (bulk > pump) throw bad('The bulk rate cannot be higher than the pump rate');
+  db.transaction(() => {
+    const old = db.prepare('SELECT * FROM station_rates WHERE station_code = ? AND product = ?').get(stationCode, product);
+    db.prepare(
+      `INSERT INTO station_rates(id,station_code,product,pump_rate,bulk_rate,updated_at,updated_by) VALUES (?,?,?,?,?,?,?)
+       ON CONFLICT(station_code, product) DO UPDATE SET pump_rate = excluded.pump_rate, bulk_rate = excluded.bulk_rate, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+    ).run(`${stationCode}:${product}`, stationCode, product, pump, bulk, nowIso(), u.id);
+    audit(db, actorOf(req), 'price.station_changed', 'station', stationCode, { product, pump: [old?.pump_rate, pump], bulk: [old?.bulk_rate, bulk] });
+  })();
+  return getStationRates(db, stationCode);
+}
+export function clearStationRate(db, req, stationCode, product) {
+  const u = req.user;
+  const isMgr = u.role === 'station' && u.station_code === stationCode && u.sub_role === 'Station Manager';
+  if (!(u.role === 'admin' || isMgr)) throw forbidden('Only this station’s Station Manager or an Admin can change its rates');
+  db.prepare('DELETE FROM station_rates WHERE station_code = ? AND product = ?').run(stationCode, product);
+  audit(db, actorOf(req), 'price.station_reset', 'station', stationCode, { product });
+  return getStationRates(db, stationCode);
+}
+
 // --- users -----------------------------------------------------------------------------------
 const userToApi = (u) => ({
   id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, subRole: u.sub_role, customerId: u.customer_id, stationCode: u.station_code,
@@ -155,10 +193,25 @@ export async function createCustomerUser(db, req, body) {
 }
 export const listCustomerUsers = (db, customerId) => db.prepare('SELECT * FROM users WHERE customer_id = ? ORDER BY created_at').all(customerId).map(userToApi);
 
+// Only a Super Admin may create or manage other Admin accounts. Admins manage station and customer users.
+function assertCanManageUser(actor, target) {
+  if (target.role === 'admin' && !isSuperAdmin(actor)) throw forbidden('Only a Super Admin can manage Admin accounts');
+}
+
+export async function createAdminUser(db, req, body) {
+  if (!isSuperAdmin(req.user)) throw forbidden('Only a Super Admin can create Admin accounts');
+  const tempPassword = randomPassword();
+  const id = uid('USR');
+  await createUserRecord(db, req, { id, email: body.email, name: body.name, phone: body.phone, role: 'admin', subRole: 'Admin', password: tempPassword });
+  audit(db, actorOf(req), 'user.created', 'user', id, { role: 'admin', subRole: 'Admin' });
+  return { user: userToApi(db.prepare('SELECT * FROM users WHERE id = ?').get(id)), tempPassword };
+}
+
 export function setUserStatus(db, req, id, status, { customerScope = null } = {}) {
   oneOf(status, ['active', 'suspended'], 'Status');
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!u || (customerScope && u.customer_id !== customerScope)) throw notFound('User not found');
+  assertCanManageUser(req.user, u);
   if (u.id === req.user.id) throw forbidden('You cannot change your own status');
   if (customerScope && u.sub_role === 'Primary') throw forbidden('The primary account cannot be changed here');
   db.transaction(() => {
@@ -172,6 +225,7 @@ export function setUserStatus(db, req, id, status, { customerScope = null } = {}
 export function unlockUser(db, req, id) {
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!u) throw notFound('User not found');
+  assertCanManageUser(req.user, u);
   db.prepare('UPDATE users SET locked_until = NULL, failed_logins = 0 WHERE id = ?').run(id);
   audit(db, actorOf(req), 'user.unlocked', 'user', id, {});
   return userToApi(db.prepare('SELECT * FROM users WHERE id = ?').get(id));
@@ -180,6 +234,7 @@ export function unlockUser(db, req, id) {
 export async function resetPassword(db, req, id) {
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!u) throw notFound('User not found');
+  assertCanManageUser(req.user, u);
   const tempPassword = randomPassword();
   const hash = await hashPassword(tempPassword);
   db.transaction(() => {
@@ -193,6 +248,7 @@ export async function resetPassword(db, req, id) {
 export function resetMfa(db, req, id) {
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!u) throw notFound('User not found');
+  assertCanManageUser(req.user, u);
   db.transaction(() => {
     db.prepare('UPDATE users SET totp_enabled = 0, totp_secret_enc = NULL, totp_last_step = 0 WHERE id = ?').run(id);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);

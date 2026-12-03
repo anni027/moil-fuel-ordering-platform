@@ -6,8 +6,8 @@ import {
 import { getSettings } from './settings.js';
 import { audit, actorOf } from './audit.js';
 import { raiseAlert } from './alerts.js';
-import { HttpError, bad, forbidden, nowIso, clientIp, email as vEmail, str } from './lib.js';
-import { permsOf } from './perm.js';
+import { HttpError, bad, forbidden, nowIso, clientIp, email as vEmail, normPhone, str } from './lib.js';
+import { permsOf, isSuperAdmin } from './perm.js';
 
 export const COOKIE = 'moil_sid';
 
@@ -91,7 +91,7 @@ export const requireSession = (req, _res, next) =>
 function publicUser(db, u, session) {
   const settings = getSettings(db);
   const out = {
-    id: u.id, name: u.name, email: u.email, role: u.role, subRole: u.sub_role, customerId: u.customer_id, stationCode: u.station_code,
+    id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, subRole: u.sub_role, superAdmin: isSuperAdmin(u), customerId: u.customer_id, stationCode: u.station_code,
     totpEnabled: !!u.totp_enabled, mfaRequired: requiresMfa(u, settings), mustChangePassword: !!u.must_change_password,
     perms: permsOf(u), sessionTimeoutMin: settings.session_timeout_min,
     passwordPolicy: { minLength: settings.password_min_length },
@@ -114,20 +114,33 @@ export function whoami(db, req) {
   return { step, user: publicUser(db, u, req.session) };
 }
 
+// Sign-in accepts an email address or a phone number (the unique login ID may be either).
+function findByIdentifier(db, identifier) {
+  const id = String(identifier || '').trim();
+  if (!id) return null;
+  if (id.includes('@')) return db.prepare('SELECT * FROM users WHERE email = ?').get(id.toLowerCase()) || null;
+  const digits = normPhone(id);
+  if (digits.length < 9) return null;
+  const tail = digits.slice(-9);
+  const rows = db.prepare("SELECT * FROM users WHERE phone <> ''").all();
+  return rows.find((u) => { const d = normPhone(u.phone); return d.length >= 9 && (d === digits || d.slice(-9) === tail); }) || null;
+}
+
 export async function login(db, req, res) {
   const settings = getSettings(db);
-  const email = vEmail(req.body?.email);
+  const identifier = String(req.body?.email ?? req.body?.identifier ?? '').trim();
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const ip = clientIp(req);
-  const actor = { email, ip, ua: req.get('user-agent') || '', role: 'anonymous' };
-  const generic = () => new HttpError(401, 'Incorrect email or password');
+  const actor = { email: identifier, ip, ua: req.get('user-agent') || '', role: 'anonymous' };
+  const generic = () => new HttpError(401, 'Incorrect email/phone or password');
 
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  const user = findByIdentifier(db, identifier);
   if (!user) {
     await verifyPassword(password, DUMMY_HASH);
-    audit(db, actor, 'login.failed', 'user', email, { reason: 'unknown_user' });
+    audit(db, actor, 'login.failed', 'user', identifier, { reason: 'unknown_user' });
     throw generic();
   }
+  actor.email = user.email;
   actor.userId = user.id; actor.role = user.role;
   if (user.role === 'admin' && !ipAllowed(settings, ip)) {
     audit(db, actor, 'login.blocked', 'user', user.id, { reason: 'ip_not_allowlisted' });
@@ -149,6 +162,10 @@ export async function login(db, req, res) {
   }
   if (user.customer_id) {
     const c = db.prepare('SELECT status FROM customers WHERE id = ?').get(user.customer_id);
+    if (c?.status === 'Blacklisted') {
+      audit(db, actor, 'login.blocked', 'user', user.id, { reason: 'customer_blacklisted' });
+      throw new HttpError(403, 'Your company account has been blacklisted. Contact MOIL Energies.');
+    }
     if (c?.status === 'Suspended') {
       audit(db, actor, 'login.blocked', 'user', user.id, { reason: 'customer_suspended' });
       throw new HttpError(403, 'Your company account is suspended. Contact MOIL Energies.');

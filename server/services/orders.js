@@ -72,6 +72,7 @@ export function createOrder(db, req, body) {
   const settings = req.settings;
   const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(u.customer_id);
   if (!customer) throw forbidden();
+  if (customer.status === 'Blacklisted') throw forbidden('Your company account has been blacklisted. Contact MOIL Energies.');
   if (customer.status === 'Suspended') throw forbidden('Your company account is suspended');
   const plantCode = str(body.plant, { min: 2, max: 20, label: 'Plant' });
   const plant = db.prepare('SELECT * FROM stations WHERE id = ?').get(plantCode);
@@ -89,7 +90,7 @@ export function createOrder(db, req, body) {
   const location = str(body.location || customer.location, { max: 160 });
 
   const out = db.transaction(() => {
-    const rates = ratesFor(db, customer.id, product);
+    const rates = ratesFor(db, customer.id, product, plantCode);
     const price = priceLine(qty, rates.bulk, rates.pump, settings);
     const pos = creditPosition(db, customer.id);
     const short = creditShortfall(pos, price.gross, qty);
@@ -122,7 +123,8 @@ export function previewOrder(db, req, body) {
   const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(u.customer_id);
   const product = oneOf(body.product, PRODUCTS, 'Product');
   const qty = num(body.qty, { min: 1, max: 200000, label: 'Quantity (litres)' });
-  const rates = ratesFor(db, customer.id, product);
+  const plant = body.plant ? str(body.plant, { max: 20 }) : null;
+  const rates = ratesFor(db, customer.id, product, plant);
   const price = priceLine(qty, rates.bulk, rates.pump, req.settings);
   const pos = creditPosition(db, customer.id);
   return { rates, price, position: pos, shortfall: creditShortfall(pos, price.gross, qty) };
@@ -204,6 +206,8 @@ function loadForCollection(db, user, orderNo) {
 
 export function verifyCollection(db, req, { orderNo, otp }) {
   const o = loadForCollection(db, req.user, orderNo);
+  const custStatus = db.prepare('SELECT status FROM customers WHERE id = ?').get(o.customer_id)?.status;
+  if (custStatus === 'Blacklisted') throw forbidden('This customer is blacklisted. Fuel cannot be released to them.');
   const settings = req.settings;
   const code = String(otp || '').trim();
   if (o.status === 'Collected') throw conflict('This order has already been collected. The OTP is marked Used.');

@@ -45,7 +45,7 @@ Status key: **Done** = implemented and covered by tests. **Infra** = needs a dep
 |---|---|---|
 | Separate prod, staging, backup environments | Infra | Use separate deployments with their own `APP_SECRET` and `BACKUP_KEY`. Restores in the UI go to a staging copy. |
 | Least-privilege DB user | Partial | SQLite has no database users. The app runs through a restricted facade: no DDL or PRAGMA, DELETE only on three tables, no writes to system tables. This is a code-level control, not a database-level one. On PostgreSQL create a dedicated role with `GRANT SELECT, INSERT, UPDATE` on app tables, `DELETE` only on `sessions`, `vehicles`, `customer_prices`, and `REVOKE UPDATE, DELETE` on `audit_log`, `invoices`, `receipts`. |
-| Data residency Zambia or South Africa | Infra | Choose the hosting region accordingly (for example AWS af-south-1). Keep backups in the same region. |
+| Data residency | Infra | This document describes the prototype. For production, follow the [Zambia-first launch plan](plan/14-africa-launch.md); off-country backup copies require separate approval. |
 
 ## Field capture, live updates and email
 

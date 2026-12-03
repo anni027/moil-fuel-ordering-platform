@@ -67,6 +67,12 @@ export const config = {
     tenant: env.MS_TENANT_ID || '', clientId: env.MS_CLIENT_ID || '', clientSecret: env.MS_CLIENT_SECRET || '',
     sender: env.MAIL_SENDER || '', adminCopy: env.MAIL_ADMIN_COPY || '',
   },
+  // WhatsApp Business Cloud API. When unset, messages are recorded in the outbox (demo) but not delivered.
+  whatsapp: {
+    driver: env.WHATSAPP_DRIVER || (env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID ? 'cloud' : 'outbox'),
+    token: env.WHATSAPP_TOKEN || '', phoneId: env.WHATSAPP_PHONE_ID || '',
+    apiVersion: env.WHATSAPP_API_VERSION || 'v19.0',
+  },
   // Human verification at sign-in. 'builtin' = self-hosted picture challenge (no third party). 'turnstile' = Cloudflare Turnstile when its keys are set. 'off' only for automated tests.
   captcha: {
     mode: env.CAPTCHA || (isTest ? 'off' : (env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY ? 'turnstile' : 'builtin')),
@@ -83,6 +89,6 @@ export const config = {
     address: 'Plot No. F692/P/2, 7070 Road, Kasupe Area, Lusaka',
     email: 'info@moilzambia.com',
     phone: '+260 779 777 677',
-    tpin: env.COMPANY_TPIN || 'TPIN - set in server environment (COMPANY_TPIN)',
+    tpin: env.COMPANY_TPIN || '1002345678',
   },
 };

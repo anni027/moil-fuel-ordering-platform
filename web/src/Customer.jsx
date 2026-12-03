@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api, post, put, del } from './api.js';
 import { ProofPanel } from './Capture.jsx';
 import { useLiveReload } from './live.js';
-import { Bar, Card, Chip, Empty, Err, Field, Kpi, Loading, Modal, Table, downloadBlob, day, dt, go, litres, num, todayStr, useAction, useLoad, useToast, zmk } from './ui.jsx';
+import { Bar, Card, Chip, Empty, Err, Field, Kpi, Loading, Modal, Table, downloadBlob, day, dt, go, litres, num, todayStr, useAction, useConfirm, useLoad, useToast, zmk } from './ui.jsx';
 import { InvoiceView, ReceiptView } from './Docs.jsx';
 
 export default function Customer({ user, path }) {
@@ -114,9 +114,9 @@ function NewOrder({ user }) {
   useEffect(() => {
     setBlocked(null);
     if (!f.product || !(qty > 0)) { setPrev(null); return; }
-    const t = setTimeout(() => post('/orders/preview', { product: f.product, qty }).then(setPrev).catch(() => setPrev(null)), 250);
+    const t = setTimeout(() => post('/orders/preview', { product: f.product, qty, plant: f.plant }).then(setPrev).catch(() => setPrev(null)), 250);
     return () => clearTimeout(t);
-  }, [f.product, f.qty]); // eslint-disable-line
+  }, [f.product, f.qty, f.plant]); // eslint-disable-line
 
   const submit = async (e) => {
     e.preventDefault(); setBlocked(null);
@@ -184,10 +184,12 @@ function Orders() {
   const [sel, setSel] = useState(null);
   const [busy, run] = useAction();
   const [otp, setOtp] = useState(null);
+  const [ask, confirmModal] = useConfirm();
   if (error) return <Err error={error} retry={reload} />;
   if (!data) return <Loading />;
   const open = sel && data.find((o) => o.id === sel);
   const isOpen = (o) => o.status.includes('Awaiting');
+  const cancel = async (o) => { const reason = await ask({ title: `Cancel ${o.id}`, body: 'This releases your reserved credit and invalidates the OTP.', input: { label: 'Reason for cancelling', placeholder: 'e.g. No longer needed' }, confirmLabel: 'Cancel order', danger: true }); if (reason) run(async () => { await post(`/orders/${o.id}/cancel`, { reason }); setSel(null); reload(); }, 'Order cancelled and credit released'); };
   return (
     <>
       <Card flush><Table onRow={(o) => setSel(o.id)} cols={[
@@ -200,11 +202,12 @@ function Orders() {
           {open.status === 'Collected' && <ProofPanel orderId={open.id} />}
           {isOpen(open) && <div className="row mt wrap">
             <button className="btn ghost" disabled={busy} onClick={() => run(async () => { const r = await post(`/orders/${open.id}/regenerate-otp`); setOtp({ order: open, otp: r.otp }); reload(); })}>Regenerate OTP</button>
-            <button className="btn danger" disabled={busy} onClick={() => { const reason = prompt('Reason for cancelling this order?'); if (reason) run(async () => { await post(`/orders/${open.id}/cancel`, { reason }); setSel(null); reload(); }, 'Order cancelled and credit released'); }}>Cancel order</button>
+            <button className="btn danger" disabled={busy} onClick={() => cancel(open)}>Cancel order</button>
           </div>}
         </Modal>
       )}
       {otp && <OtpShown order={otp.order} otp={otp.otp} onClose={() => setOtp(null)} />}
+      {confirmModal}
     </>
   );
 }
@@ -285,8 +288,10 @@ export function Ledger({ admin }) {
 function Vehicles({ canEdit }) {
   const { data, error, reload } = useLoad(() => api('/vehicles'));
   const [edit, setEdit] = useState(null); const [busy, run] = useAction();
+  const [ask, confirmModal] = useConfirm();
   if (error) return <Err error={error} retry={reload} />; if (!data) return <Loading />;
   const save = (e) => { e.preventDefault(); run(async () => { edit.id ? await put('/vehicles/' + edit.id, edit) : await post('/vehicles', edit); setEdit(null); reload(); }, 'Saved'); };
+  const remove = async () => { const ok = await ask({ title: 'Remove vehicle', body: `Remove ${edit.vehicleNo} and its driver from your registered fleet?`, confirmLabel: 'Remove', danger: true }); if (ok) run(async () => { await del('/vehicles/' + edit.id); setEdit(null); reload(); }, 'Removed'); };
   const k = (n) => (e) => setEdit({ ...edit, [n]: e.target.value });
   return (
     <>
@@ -299,8 +304,9 @@ function Vehicles({ canEdit }) {
           <div className="grid g2"><Field label="Driver name"><input value={edit.driverName || ''} onChange={k('driverName')} required /></Field><Field label="Driver licence / No"><input value={edit.driverNo || ''} onChange={k('driverNo')} required /></Field></div>
           <div className="grid g2"><Field label="Driver phone"><input value={edit.driverPhone || ''} onChange={k('driverPhone')} /></Field><Field label="Capacity (litres)"><input type="number" min="0" value={edit.capacity ?? ''} onChange={k('capacity')} /></Field></div>
           <Field label="Status"><select value={edit.status} onChange={k('status')}><option>Active</option><option>Inactive</option></select></Field>
-          <div className="row between"><button className="btn" disabled={busy}>Save</button>{edit.id && <button type="button" className="btn danger" onClick={() => confirm('Remove this vehicle?') && run(async () => { await del('/vehicles/' + edit.id); setEdit(null); reload(); }, 'Removed')}>Remove</button>}</div>
+          <div className="row between"><button className="btn" disabled={busy}>Save</button>{edit.id && <button type="button" className="btn danger" onClick={remove}>Remove</button>}</div>
         </form></Modal>}
+      {confirmModal}
     </>
   );
 }

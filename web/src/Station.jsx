@@ -3,7 +3,7 @@ import { api, post } from './api.js';
 import { PhotoCapture, ProofPanel, SignaturePad } from './Capture.jsx';
 import { useLiveReload } from './live.js';
 import Dips, { DipStatus } from './Dips.jsx';
-import { Bar, Card, Chip, Err, Field, Kpi, Loading, Table, day, dt, litres, num, todayStr, useAction, useLoad, zmk } from './ui.jsx';
+import { Bar, Card, Chip, Err, Field, Gauge, Kpi, Loading, Table, day, dt, litres, num, todayStr, useAction, useLoad, zmk } from './ui.jsx';
 
 export default function Station({ user, path }) {
   const can = (p) => user.perms.includes(p);
@@ -13,18 +13,51 @@ export default function Station({ user, path }) {
     ...(can('stock.view') ? [{ to: '/stock', label: 'Stock' }] : []),
     ...(can('orders.view') ? [{ to: '/orders', label: 'Expected Orders' }] : []),
     ...(can('dips.view') ? [{ to: '/dips', label: 'Tank Dips' }] : []),
+    ...(can('rates.manage') ? [{ to: '/rates', label: 'Fuel Rates' }] : []),
   ];
   let view = <Dashboard user={user} />; let title = user.station?.name || 'Station';
   if (path === '/verify') { view = <Verify />; title = 'Verify Collection'; }
   else if (path === '/stock') { view = <Stock can={can} />; title = 'Stock'; }
   else if (path === '/orders') { view = <Expected />; title = 'Expected Orders'; }
   else if (path === '/dips') { view = <Dips can={can} user={user} />; title = 'Tank Dips'; }
+  else if (path === '/rates') { view = <StationRates user={user} />; title = 'Fuel Rates'; }
   return { nav, view, title };
+}
+
+// Station Manager publishes the pump and bulk rate for their own station.
+function StationRates({ user }) {
+  const code = user.stationCode;
+  const { data, error, reload } = useLoad(() => api(`/stations/${code}/rates`), [code]);
+  const { data: std } = useLoad(() => api('/plants'));
+  const [f, setF] = useState({}); const [busy, run] = useAction();
+  if (error) return <Err error={error} retry={reload} />; if (!data) return <Loading />;
+  const products = ['Diesel', 'Petrol'];
+  const row = (p) => data.find((x) => x.product === p);
+  const val = (p, k) => f[p]?.[k] ?? row(p)?.[k] ?? '';
+  const set = (p, k, v) => setF({ ...f, [p]: { ...f[p], [k]: v } });
+  const save = (p) => run(async () => { await api(`/stations/${code}/rates/${p}`, { method: 'PUT', body: { pumpRate: Number(val(p, 'pumpRate')), bulkRate: Number(val(p, 'bulkRate')) } }); setF({ ...f, [p]: undefined }); reload(); }, `${p} rate published`);
+  return (
+    <>
+      <div className="alert info"><b>You are publishing rates for {user.station?.name}.</b> New orders at this station use these rates. A customer's negotiated bulk rate still applies on top. Leave a product unset to use the MOIL standard rate.</div>
+      <div className="grid g2">
+        {products.map((p) => (
+          <Card key={p} title={`${p} rate (ZMK / litre)`} actions={row(p) ? <Chip tone="info">Station rate</Chip> : <Chip>Standard</Chip>}>
+            <div className="grid g2">
+              <Field label="Pump rate"><input type="number" step="0.01" min="0.01" value={val(p, 'pumpRate')} onChange={(e) => set(p, 'pumpRate', e.target.value)} placeholder="35.00" /></Field>
+              <Field label="Bulk rate"><input type="number" step="0.01" min="0.01" value={val(p, 'bulkRate')} onChange={(e) => set(p, 'bulkRate', e.target.value)} placeholder="32.50" /></Field>
+            </div>
+            <div className="row mt"><button className="btn" disabled={busy || !val(p, 'pumpRate') || !val(p, 'bulkRate')} onClick={() => save(p)}>Publish {p}</button>{row(p) && <button className="btn ghost" disabled={busy} onClick={() => run(async () => { await api(`/stations/${code}/rates/${p}`, { method: 'DELETE' }); reload(); }, 'Reset to standard')}>Reset to standard</button>}</div>
+            {row(p) && <div className="f-hint mt-s">Last updated {dt(row(p).updatedAt)}</div>}
+          </Card>
+        ))}
+      </div>
+    </>
+  );
 }
 
 function StockCards({ s }) {
   return <div className="grid g2">{[['Diesel', s.diesel, s.dieselCap], ['Petrol', s.petrol, s.petrolCap]].map(([n, v, c]) => (
-    <Card key={n}><div className="row between"><b>{n}</b><span>{litres(v)} of {litres(c)}</span></div><Bar value={v} max={c} tone={v / c < 0.15 ? 'bad' : ''} /><div className="muted" style={{ fontSize: 12 }}>{Math.round((v / c) * 100)}% full</div></Card>
+    <Card key={n}><Gauge label={n} value={v} max={c} /></Card>
   ))}</div>;
 }
 

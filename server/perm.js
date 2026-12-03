@@ -7,12 +7,15 @@ const CUSTOMER_PERMS = {
   'Fleet Manager': ['orders.create', 'orders.view', 'orders.cancel', 'vehicles.manage', 'vehicles.view'],
 };
 const STATION_PERMS = {
-  'Station Manager': ['collection.verify', 'stock.receive', 'stock.adjust', 'stock.view', 'orders.view', 'dips.record', 'dips.view'],
+  'Station Manager': ['collection.verify', 'stock.receive', 'stock.adjust', 'stock.view', 'orders.view', 'dips.record', 'dips.view', 'rates.manage'],
   Employee: ['collection.verify', 'stock.receive', 'stock.view', 'orders.view', 'dips.view'],
 };
 
 export const CUSTOMER_SUB_ROLES = Object.keys(CUSTOMER_PERMS);
 export const STATION_SUB_ROLES = Object.keys(STATION_PERMS);
+
+// Super Admin sits above Admin: only a Super Admin may create or manage other Admin accounts.
+export const isSuperAdmin = (user) => user?.role === 'admin' && user?.sub_role === 'Super Admin';
 
 export function permsOf(user) {
   if (user.role === 'admin') return ['*'];

@@ -104,23 +104,32 @@ function ScheduleCard({ s }) {
   );
 }
 
-// Every email the system has queued or sent, with a preview of exactly what the customer receives.
+// Every notification the system has queued or sent — email and WhatsApp — with a preview of what the customer receives.
 export function EmailLog() {
-  const [status, setStatus] = useState('');
-  const { data, error, reload } = useLoad(() => api('/admin/emails' + (status ? `?status=${status}` : '')), [status]);
+  const [status, setStatus] = useState(''); const [channel, setChannel] = useState('');
+  const q = new URLSearchParams(); if (status) q.set('status', status); if (channel) q.set('channel', channel);
+  const { data, error, reload } = useLoad(() => api('/admin/emails' + (q.toString() ? '?' + q : '')), [status, channel]);
   const [view, setView] = useState(null); const [busy, run] = useAction();
   if (error) return <Err error={error} retry={reload} />; if (!data) return <Loading />;
   const tone = { sent: 'ok', pending: 'info', failed: 'bad' };
+  const emailLive = data.driver === 'graph'; const waLive = data.whatsappDriver === 'cloud';
   return (
     <>
-      <div className={`alert ${data.driver === 'graph' ? 'ok' : 'warn'}`}>{data.driver === 'graph' ? <>Sending through <b>Microsoft 365</b> as <b>{data.sender}</b>.</> : <><b>Test mode.</b> Microsoft 365 is not configured, so emails are recorded here but not delivered. Set the MS_* and MAIL_SENDER variables to go live.</>}</div>
-      <div className="row mb mt"><select value={status} onChange={(e) => setStatus(e.target.value)} style={{ maxWidth: 220 }}><option value="">All</option><option value="pending">Pending</option><option value="sent">Sent</option><option value="failed">Failed</option></select><button className="btn ghost" onClick={reload}>Refresh</button></div>
+      <div className="grid g2 mb">
+        <div className={`alert ${emailLive ? 'ok' : 'warn'}`} style={{ margin: 0 }}>{emailLive ? <>Email sending through <b>Microsoft 365</b> as <b>{data.sender}</b>.</> : <><b>Email test mode.</b> Messages are recorded here but not delivered. Set MS_* and MAIL_SENDER to go live.</>}</div>
+        <div className={`alert ${waLive ? 'ok' : 'warn'}`} style={{ margin: 0 }}>{waLive ? <>WhatsApp sending through the <b>Business Cloud API</b>.</> : <><b>WhatsApp test mode.</b> Messages are recorded here but not delivered. Set WHATSAPP_TOKEN and WHATSAPP_PHONE_ID to go live.</>}</div>
+      </div>
+      <div className="row mb mt wrap">
+        <select value={channel} onChange={(e) => setChannel(e.target.value)} style={{ maxWidth: 180 }}><option value="">All channels</option><option value="email">Email</option><option value="whatsapp">WhatsApp</option></select>
+        <select value={status} onChange={(e) => setStatus(e.target.value)} style={{ maxWidth: 180 }}><option value="">All statuses</option><option value="pending">Pending</option><option value="sent">Sent</option><option value="failed">Failed</option></select>
+        <button className="btn ghost" onClick={reload}>Refresh</button>
+      </div>
       <Card flush><Table rows={data.items} cols={[
-        { h: 'When', f: (e) => dt(e.createdAt) }, { h: 'Type', f: (e) => e.kind }, { h: 'To', f: (e) => e.to }, { h: 'Subject', f: (e) => e.subject },
+        { h: 'When', f: (e) => dt(e.createdAt) }, { h: 'Channel', f: (e) => <Chip tone={e.channel === 'whatsapp' ? 'ok' : 'info'}>{e.channel === 'whatsapp' ? 'WhatsApp' : 'Email'}</Chip> }, { h: 'Type', f: (e) => e.kind }, { h: 'To', f: (e) => <span className="mono">{e.channel === 'whatsapp' ? (e.toPhone || e.to) : e.to}</span> }, { h: 'Subject', f: (e) => e.subject },
         { h: 'Status', f: (e) => <><Chip tone={tone[e.status]}>{e.status}</Chip>{e.attempts > 0 && <span className="muted"> {e.attempts} tries</span>}{e.lastError && <div className="muted" style={{ fontSize: 12 }}>{e.lastError}</div>}</> },
         { h: '', f: (e) => <div className="row gap-s"><button className="btn ghost sm" onClick={() => api(`/admin/emails/${e.id}/preview`).then(setView)}>Preview</button>{e.status !== 'sent' && <button className="btn ghost sm" disabled={busy} onClick={() => run(async () => { await post(`/admin/emails/${e.id}/retry`); reload(); }, 'Queued to retry')}>Retry</button>}</div> },
-      ]} empty="No emails yet. A completion email is queued when a collection is confirmed." /></Card>
-      {view && <Modal title={view.subject} onClose={() => setView(null)} wide><div className="muted mb">To: {view.to_addr || view.to}</div><iframe title="Email preview" sandbox="" srcDoc={view.html} style={{ width: '100%', height: 520, border: '1px solid var(--line)', borderRadius: 8, background: '#fff' }} /></Modal>}
+      ]} empty="No notifications yet. Booking, collection and payment events queue email and WhatsApp here." /></Card>
+      {view && <Modal title={view.subject} onClose={() => setView(null)} wide><div className="muted mb">{view.channel === 'whatsapp' ? 'WhatsApp to' : 'To'}: {view.to_addr || view.to}</div><iframe title="Notification preview" sandbox="" srcDoc={view.html} style={{ width: '100%', height: 520, border: '1px solid var(--line)', borderRadius: 10, background: '#fff' }} /></Modal>}
     </>
   );
 }

@@ -35,9 +35,11 @@ export async function seedDemo(db, raw) {
     ];
     for (const s of stations) ins('INSERT INTO stations(id,name,location,manager_name,diesel,diesel_cap,petrol,petrol_cap,updated_at) VALUES (?,?,?,?,?,?,?,?,?)', ...s, t0);
 
-    // admin
+    // Super Admin (can create and manage Admins) + a regular Admin (manages stations and customers)
     ins(`INSERT INTO users(id,email,name,phone,role,sub_role,password_hash,must_change_password,password_changed_at,created_at) VALUES (?,?,?,?,?,?,?,0,?,?)`,
-      'USR-ADMIN01', DEMO.admin.email, 'MOIL Admin', '+260 779 777 677', 'admin', '', hAdmin, t0, t0);
+      'USR-ADMIN01', DEMO.admin.email, 'MOIL Super Admin', '+260 779 777 677', 'admin', 'Super Admin', hAdmin, t0, t0);
+    ins(`INSERT INTO users(id,email,name,phone,role,sub_role,password_hash,must_change_password,password_changed_at,created_at) VALUES (?,?,?,?,?,?,?,0,?,?)`,
+      'USR-ADMIN02', 'ops.admin@moilzambia.com', 'Operations Admin', '+260 977 111 222', 'admin', 'Admin', hAdmin, t0, t0);
 
     // tanks with a calibration (dip) chart each: a horizontal cylinder 250 cm high, so litres are not linear in dip height
     const cylFrac = (h, H) => { const r = H / 2; const x = 1 - h / r; return h <= 0 ? 0 : h >= H ? 1 : (Math.acos(x) - x * Math.sqrt(Math.max(0, 1 - x * x))) / Math.PI; };

@@ -46,3 +46,22 @@ export async function sendMail(msg) {
   return { provider: 'microsoft-graph', delivered: true };
 }
 export const mailDriver = () => config.mail.driver;
+
+// WhatsApp Business Cloud API. 'outbox' driver records the message without delivering (demo / not configured).
+export async function sendWhatsApp({ to, text }) {
+  if (config.whatsapp.driver !== 'cloud') return { provider: 'demo-whatsapp', delivered: false };
+  const phone = String(to || '').replace(/[^\d]/g, '');
+  if (!phone) throw Object.assign(new Error('No WhatsApp number on file'), { permanent: true });
+  const res = await fetch(`https://graph.facebook.com/${config.whatsapp.apiVersion}/${encodeURIComponent(config.whatsapp.phoneId)}/messages`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${config.whatsapp.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: phone, type: 'text', text: { preview_url: false, body: text } }),
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!res.ok) {
+    const j = await res.json().catch(() => ({}));
+    throw Object.assign(new Error(`WhatsApp ${res.status}: ${j.error?.message || res.statusText}`), { permanent: [400, 401, 403, 404].includes(res.status) });
+  }
+  return { provider: 'whatsapp-cloud', delivered: true };
+}
+export const whatsappDriver = () => config.whatsapp.driver;

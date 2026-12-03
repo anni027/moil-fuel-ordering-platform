@@ -22,7 +22,7 @@ import * as outbox from './services/outbox.js';
 import * as reminders from './services/reminders.js';
 import { readStored, MAX_IMAGE_BYTES } from './files.js';
 import { events } from './events.js';
-import { mailDriver } from './mail.js';
+import { mailDriver, whatsappDriver } from './mail.js';
 import { captchaMode, newChallenge, requireHuman } from './captcha.js';
 import { creditPosition } from './services/credit.js';
 import { ratesFor } from './services/pricing.js';
@@ -84,7 +84,11 @@ export function buildRouter({ db, backup }) {
     res.json(orders.listOrders(db, req.user, { status: req.query.status, q: req.query.q, product: req.query.product, date: req.query.date, open: req.query.open === '1', customerId: req.query.customerId, plant: req.query.plant })));
   r.get('/orders/:id', requirePerm('orders.view'), (req, res) => res.json(orders.getOrder(db, req.user, req.params.id)));
   r.post('/orders/preview', C, requirePerm('orders.create'), (req, res) => res.json(orders.previewOrder(db, req, req.body || {})));
-  r.post('/orders', C, requirePerm('orders.create'), (req, res) => res.status(201).json(orders.createOrder(db, req, req.body || {})));
+  r.post('/orders', C, requirePerm('orders.create'), (req, res) => {
+    const out = orders.createOrder(db, req, req.body || {});
+    try { outbox.enqueueBooking(db, out.order.id, out.otp); } catch (e) { console.error('booking notification not queued:', e.message); }
+    res.status(201).json(out);
+  });
   r.post('/orders/:id/cancel', requirePerm('orders.cancel'), (req, res) => { const x = orders.cancelOrder(db, req, req.params.id, req.body?.reason); orders.emitOrderLive(db, req.params.id); res.json(x); });
   r.post('/orders/:id/regenerate-otp', C, requirePerm('orders.create'), (req, res) => res.json(orders.regenerateOtp(db, req, req.params.id)));
   r.post('/orders/:id/approve', A, (req, res) => { const x = orders.approveOrder(db, req, req.params.id); orders.emitOrderLive(db, req.params.id); res.json(x); });
@@ -142,6 +146,14 @@ export function buildRouter({ db, backup }) {
   r.post('/stations/:code/receive', requirePerm('stock.receive'), (req, res) => res.json(stock.receiveStock(db, req, req.params.code, req.body || {})));
   r.post('/stations/:code/adjust', requirePerm('stock.adjust'), (req, res) => res.json(stock.adjustStock(db, req, req.params.code, req.body || {})));
 
+  // ----- station-published fuel rates (Station Manager for their station, or Admin) -----
+  r.get('/stations/:code/rates', requirePerm('stock.view'), (req, res) => {
+    if (req.user.role === 'station' && req.user.station_code !== req.params.code) throw forbidden();
+    res.json(admin.getStationRates(db, req.params.code));
+  });
+  r.put('/stations/:code/rates/:product', requirePerm('rates.manage'), (req, res) => res.json(admin.setStationRate(db, req, req.params.code, req.params.product, req.body || {})));
+  r.delete('/stations/:code/rates/:product', requirePerm('rates.manage'), (req, res) => res.json(admin.clearStationRate(db, req, req.params.code, req.params.product)));
+
   // ----- tank dips -----
   r.get('/stations/:code/dips', requirePerm('dips.view'), (req, res) => res.json(dips.stationDay(db, req.user, req.params.code, undefined, req.settings)));
   r.get('/stations/:code/dips/history', requirePerm('dips.view'), (req, res) => res.json(dips.dipHistory(db, req.user, req.params.code)));
@@ -174,7 +186,11 @@ export function buildRouter({ db, backup }) {
     audit(db, actorOf(req), 'payment.proof_viewed', 'payment', req.params.id, {});
     res.set({ 'Content-Type': p.mime, 'Content-Disposition': `inline; filename="${p.name.replace(/"/g, '')}"`, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" }).send(p.buf);
   });
-  r.post('/payments/:id/approve', A, (req, res) => res.json(fin.approvePayment(db, req, req.params.id)));
+  r.post('/payments/:id/approve', A, (req, res) => {
+    const out = fin.approvePayment(db, req, req.params.id);
+    try { outbox.enqueuePaymentApproved(db, req.params.id); } catch (e) { console.error('payment notification not queued:', e.message); }
+    res.json(out);
+  });
   r.post('/payments/:id/reject', A, (req, res) => res.json(fin.rejectPayment(db, req, req.params.id, req.body?.reason)));
 
   // ----- invoices, receipts, ledger -----
@@ -215,6 +231,7 @@ export function buildRouter({ db, backup }) {
   ad.get('/overview', (_req, res) => res.json({
     accounting: fin.accountingOverview(db),
     stations: stock.listStations(db, { role: 'admin' }),
+    customers: admin.listCustomers(db),
     orders: { open: db.prepare("SELECT COUNT(*) n FROM orders WHERE status LIKE '%Awaiting%'").get().n, today: db.prepare('SELECT COUNT(*) n FROM orders WHERE collection_date = ?').get(todayLusaka()).n },
     alerts: db.prepare('SELECT * FROM alerts WHERE acknowledged = 0 ORDER BY ts DESC LIMIT 10').all(),
   }));
@@ -228,6 +245,7 @@ export function buildRouter({ db, backup }) {
   ad.put('/pricing/customers/:customerId/:product', (req, res) => res.json(admin.setCustomerPrice(db, req, req.params.customerId, req.params.product, req.body?.bulkRate)));
   ad.get('/users', (req, res) => res.json(admin.listUsers(db, { role: req.query.role })));
   ad.post('/users/station', wrap(async (req, res) => res.status(201).json(await admin.createStationUser(db, req, req.body || {}))));
+  ad.post('/users/admin', wrap(async (req, res) => res.status(201).json(await admin.createAdminUser(db, req, req.body || {}))));
   ad.post('/users/:id/status', (req, res) => res.json(admin.setUserStatus(db, req, req.params.id, req.body?.status)));
   ad.post('/users/:id/unlock', (req, res) => res.json(admin.unlockUser(db, req, req.params.id)));
   ad.post('/users/:id/reset-password', wrap(async (req, res) => res.json(await admin.resetPassword(db, req, req.params.id))));
@@ -308,8 +326,8 @@ export function buildRouter({ db, backup }) {
   ad.get('/stations/:code/schedule', (req, res) => res.json(dips.getSchedule(db, req.params.code, req.settings)));
   ad.put('/stations/:code/schedule', (req, res) => res.json(dips.setSchedule(db, req, req.params.code, req.body || {})));
   ad.get('/dips/overview', (req, res) => res.json(db.prepare('SELECT id FROM stations ORDER BY id').all().map((s) => { const d = dips.stationDay(db, req.user, s.id, undefined, req.settings); return { stationCode: d.stationCode, stationName: d.stationName, schedule: d.schedule, status: d.status, products: d.products.map((p) => ({ product: p.product, variance: p.variance, variancePct: p.variancePct, alert: p.alert, systemDelta: p.systemDelta })) }; })));
-  // email outbox
-  ad.get('/emails', (req, res) => res.json({ driver: mailDriver(), sender: config.mail.sender || null, items: outbox.listOutbox(db, { status: req.query.status }) }));
+  // notification outbox (email + WhatsApp)
+  ad.get('/emails', (req, res) => res.json({ driver: mailDriver(), whatsappDriver: whatsappDriver(), sender: config.mail.sender || null, items: outbox.listOutbox(db, { status: req.query.status, channel: req.query.channel }) }));
   ad.get('/emails/:id/preview', (req, res) => { const e = outbox.getOutboxHtml(db, req.params.id); if (!e) throw notFound(); res.json(e); });
   ad.post('/emails/:id/retry', (req, res) => { audit(db, actorOf(req), 'email.retry', 'email', req.params.id, {}); res.json({ ok: outbox.retryEmail(db, req.params.id) }); });
   r.use('/admin', ad);

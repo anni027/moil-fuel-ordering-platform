@@ -1,7 +1,12 @@
 node_modules
 web/dist
+platform/dist
 data
 backup
+backup-store
+data-qa
+backup-qa
+.qa
 .env
 .dev-keys
 *.db

@@ -10,7 +10,7 @@ export const pct = (a, b) => (b > 0 ? Math.min(100, Math.max(0, (a / b) * 100)) 
 
 export function statusTone(s = '') {
   if (/Collected|Approved|Paid|Active|ok|Passed/i.test(s) && !/Awaiting/i.test(s)) return 'ok';
-  if (/Cancel|Reject|Suspend|Overdue|Failed|locked/i.test(s)) return 'bad';
+  if (/Cancel|Reject|Suspend|Blacklist|Overdue|Failed|locked/i.test(s)) return 'bad';
   if (/Pending|Awaiting|Unpaid|Partial|Part/i.test(s)) return 'warn';
   return 'info';
 }
@@ -48,6 +48,25 @@ export const Loading = () => <div className="empty">Loading...</div>;
 export const Field = ({ label, hint, children }) => <div><label className="f">{label}</label>{children}{hint && <div className="f-hint">{hint}</div>}</div>;
 export const Bar = ({ value, max, tone }) => <div className={`bar ${tone || ''}`}><i style={{ width: pct(value, max) + '%' }} /></div>;
 
+// Vertical fuel gauge — tank level read like a pump dial, with tick marks.
+export function Gauge({ label, value, max, unit = 'L' }) {
+  const p = pct(value, max);
+  const low = max > 0 && value / max < 0.15;
+  return (
+    <div className="gauge">
+      <div className="tube" role="img" aria-label={`${label}: ${num(value)} of ${num(max)} ${unit}, ${Math.round(p)}% full`}>
+        <div className={`fill ${low ? 'low' : ''}`} style={{ height: p + '%' }} />
+        <div className="ticks" />
+      </div>
+      <div className="meta">
+        <b>{label}</b>
+        <span className="pct" style={{ color: low ? 'var(--red)' : 'var(--ink)' }}>{Math.round(p)}%</span>
+        <span className="muted" style={{ fontSize: 12 }}>{num(value)} / {num(max)} {unit}</span>
+      </div>
+    </div>
+  );
+}
+
 export function Modal({ title, onClose, children, wide }) {
   useEffect(() => { const k = (e) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);
   return (
@@ -62,6 +81,31 @@ export function Modal({ title, onClose, children, wide }) {
 
 export function Tabs({ tabs, value, onChange }) {
   return <div className="tabs" role="tablist">{tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{l}</button>)}</div>;
+}
+
+// Styled confirmation dialog (replaces native confirm/prompt). ask() resolves to true/false, or the
+// entered string when an input is requested (null if cancelled). Render the returned modal once per component.
+export function useConfirm() {
+  const [req, setReq] = useState(null);
+  const ask = useCallback((opts) => new Promise((resolve) => setReq({ ...opts, resolve })), []);
+  const done = (val) => { req?.resolve(val); setReq(null); };
+  const modal = req ? <ConfirmDialog req={req} done={done} /> : null;
+  return [ask, modal];
+}
+function ConfirmDialog({ req, done }) {
+  const [val, setVal] = useState('');
+  const cancel = () => done(req.input ? null : false);
+  const ok = () => done(req.input ? val.trim() : true);
+  return (
+    <Modal title={req.title || 'Are you sure?'} onClose={cancel}>
+      {req.body && <p className="muted" style={{ marginTop: 0 }}>{req.body}</p>}
+      {req.input && <Field label={req.input.label}><input value={val} onChange={(e) => setVal(e.target.value)} placeholder={req.input.placeholder || ''} maxLength={300} autoFocus onKeyDown={(e) => e.key === 'Enter' && val.trim() && ok()} /></Field>}
+      <div className="row between mt">
+        <button className="btn ghost" onClick={cancel}>Keep</button>
+        <button className={`btn ${req.danger ? 'danger' : ''}`} disabled={!!req.input && !val.trim()} onClick={ok}>{req.confirmLabel || 'Confirm'}</button>
+      </div>
+    </Modal>
+  );
 }
 
 // Small helper so every form action shows busy state and surfaces server errors.
