@@ -1,0 +1,42 @@
+.staging .btn:not(.ghost) { background: #b83800; }
+.staging .btn:not(.ghost):hover { background: #9d3100; }
+.staging .btn:focus-visible, .staging summary:focus-visible { outline: 2px solid var(--navy); outline-offset: 3px; }
+.staging-header { background: var(--navy); color: #fff; padding: 12px 0; }
+.staging-header .staging-width { padding: 0 20px; }
+.staging-header .btn:focus-visible { outline-color: #fff; }
+.staging-header .brand { padding: 0; }
+.staging-name { overflow-wrap: anywhere; }
+.staging-width { width: min(1120px, 100%); margin-inline: auto; }
+.staging-logo { width: 34px; height: 34px; }
+.staging-code { font-size: 1.125rem; letter-spacing: 0.2em; }
+.staging-qr { display: block; max-width: 100%; height: auto; margin-inline: auto; }
+.staging-secret { overflow-wrap: anywhere; }
+.staging-fields { min-inline-size: 0; border: 0; padding: 0; margin: 0; }
+.staging-fields input { min-width: 0; }
+.staging-time-note { margin: 0 0 8px; }
+.staging-quote { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 18px; }
+.staging-totals { max-width: 440px; }
+.staging-totals dd { margin: 0; text-align: end; }
+.staging-otp { display: block; max-width: 320px; font-size: 1.5rem; }
+.staging-workspace { grid-template-columns: minmax(0, 1fr); }
+.staging-workspace > .alert { margin-bottom: 0; }
+.staging-short { max-width: 32rem; }
+.staging-wrap { overflow-wrap: anywhere; }
+.staging-check { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; }
+.staging-check input { flex: none; min-height: 0; margin: 3px 0 0; accent-color: var(--navy); }
+.staging-steps { display: flex; flex-wrap: wrap; gap: 6px 18px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.staging-steps [aria-current] { color: var(--navy); font-weight: 700; }
+.staging-signature { display: block; width: min(100%, 32rem); height: 145px; border: 1px solid #cfcfe0; border-radius: 9px; touch-action: none; color: var(--navy); background: var(--bg); cursor: crosshair; }
+.staging-signature:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
+.staging-signature[aria-disabled='true'] { cursor: not-allowed; }
+.staging-discard { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
+.staging-discard summary { cursor: pointer; font-weight: 600; width: fit-content; }
+.staging .tablewrap { max-width: 100%; }
+.staging .grid > * { min-inline-size: 0; }
+.staging .stat-row { gap: 10px; }
+.staging .stat-row dd { overflow-wrap: anywhere; }
+.reconciliation-variance { color: var(--bad); font-weight: 600; }
+@media (max-width: 640px) {
+  .staging .tabs { flex-wrap: wrap; overflow: visible; }
+  .staging .tabs button { min-height: 44px; }
+}

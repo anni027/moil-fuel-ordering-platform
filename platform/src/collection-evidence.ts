@@ -1,0 +1,72 @@
+import { createCipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
+import { maxPhotoBase64, readCollectionPhoto } from './collection-jpeg.js';
+import { Problem, text } from './http.js';
+
+const maxStrokes = 32;
+const maxStrokePoints = 256;
+const maxSignaturePoints = 2048;
+const pointCoordinate = { type: 'integer', minimum: 0, maximum: 1000 };
+const meter = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
+
+export const collectionBodyLimit = 768 * 1024;
+export const evidenceFields = {
+  openingMeterMl: meter, closingMeterMl: meter, varianceReason: text(300), photoBase64: text(maxPhotoBase64),
+  signature: { type: 'array', minItems: 1, maxItems: maxStrokes,
+    items: { type: 'array', minItems: 1, maxItems: maxStrokePoints,
+      items: { type: 'array', minItems: 2, maxItems: 2, items: pointCoordinate } } },
+  declaration: { type: 'boolean', const: true },
+};
+
+export type EvidenceInput = {
+  openingMeterMl: number; closingMeterMl: number; varianceReason?: string;
+  photoBase64: string; signature: unknown; declaration: true;
+};
+
+export const sha256 = (value: Buffer | string) => createHash('sha256').update(value).digest('hex');
+const validCoordinate = (value: unknown) => Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 1000;
+
+export function readSignature(signature: unknown) {
+  if (!Array.isArray(signature) || signature.length < 1 || signature.length > maxStrokes) return null;
+  let total = 0;
+  let moved = false;
+  for (const stroke of signature) {
+    if (!Array.isArray(stroke) || stroke.length < 1 || stroke.length > maxStrokePoints) return null;
+    total += stroke.length;
+    if (total > maxSignaturePoints) return null;
+    for (const point of stroke) {
+      if (!Array.isArray(point) || point.length !== 2 || !validCoordinate(point[0]) || !validCoordinate(point[1])) return null;
+      moved ||= point[0] !== stroke[0][0] || point[1] !== stroke[0][1];
+    }
+  }
+  return moved ? JSON.stringify(signature) : null;
+}
+
+export function readEvidence(input: EvidenceInput) {
+  const { openingMeterMl, closingMeterMl, varianceReason: reason, declaration, photoBase64, signature } = input;
+  if (!Number.isSafeInteger(openingMeterMl) || openingMeterMl < 0 ||
+      !Number.isSafeInteger(closingMeterMl) || closingMeterMl <= openingMeterMl) {
+    throw new Problem(422, 'METER_INVALID', 'The closing meter must be greater than the opening meter.');
+  }
+  if (declaration !== true) throw new Problem(422, 'DECLARATION_REQUIRED', 'Accept the collection declaration.');
+  const varianceReason = reason === undefined ? null : reason.normalize('NFC').trim();
+  if (reason !== undefined && (!varianceReason || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(reason) || Array.from(varianceReason).length > 300)) {
+    throw new Problem(422, 'VARIANCE_REASON_INVALID', 'Enter a valid reason for the volume variance.');
+  }
+  const signatureJson = readSignature(signature);
+  if (!signatureJson) throw new Problem(422, 'SIGNATURE_INVALID', 'Provide a bounded vector signature with at least one drawn line.');
+  const photo = readCollectionPhoto(photoBase64);
+  if (!photo) throw new Problem(422, 'PHOTO_INVALID', 'Provide a complete baseline JPEG of at most 512 KiB.');
+  return { openingMeterMl, closingMeterMl, varianceReason, actualMl: closingMeterMl - openingMeterMl,
+    photo, signatureJson, photoSha256: sha256(photo.bytes), signatureSha256: sha256(signatureJson) };
+}
+
+export function sealCollectionEvidence(authKey: Buffer, collectionId: string, evidence: ReturnType<typeof readEvidence>) {
+  const key = createHmac('sha256', authKey).update('collection-evidence-key/v1').digest();
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  cipher.setAAD(Buffer.from(`collection-evidence/v1:${collectionId}`));
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(evidence.photo.bytes.length);
+  const chunks = [cipher.update(length), cipher.update(evidence.photo.bytes), cipher.update(evidence.signatureJson), cipher.final()];
+  return Buffer.concat([Buffer.from([1]), nonce, cipher.getAuthTag(), ...chunks]);
+}

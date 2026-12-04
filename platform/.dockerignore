@@ -1,0 +1,11 @@
+*
+!Dockerfile
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/
+!src/**
+!portal/
+!portal/index.html
+!portal/assets/
+!portal/assets/**

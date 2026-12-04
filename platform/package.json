@@ -1,0 +1,35 @@
+{
+  "name": "@moil/platform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "worker": "node --env-file-if-exists=.env dist/notification-worker.js",
+    "worker:loop": "node --env-file-if-exists=.env dist/notification-worker.js --loop",
+    "migrate": "node --env-file-if-exists=.env dist/cli.js migrate",
+    "bootstrap": "node --env-file-if-exists=.env dist/cli.js bootstrap",
+    "password:reset": "node --env-file-if-exists=.env dist/cli.js password:reset",
+    "audit:verify": "node --env-file-if-exists=.env dist/cli.js audit:verify",
+    "prune": "node --env-file-if-exists=.env dist/cli.js prune",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:integration": "npm run build && node --env-file-if-exists=.env --test integration/*.test.mjs"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "fastify": "^5.12.8",
+    "otpauth": "^9.6.0",
+    "pg": "^8.23.1",
+    "qrcode": "1.5.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "@types/qrcode": "1.5.6",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,207 @@
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import type { Pool, PoolClient } from 'pg';
+import { audit, isOperator, mayInvite, roles, type Actor, type Role } from './access.js';
+import { issueInvitation, issuePasswordReset, renewInvitation } from './accounts.js';
+import { asUser, throttle } from './auth.js';
+import { context, denied, missing, objectSchema, Problem, text, uuid } from './http.js';
+
+type Site = { db: Pool; authKey: Buffer };
+type Page = { after?: string };
+type Id = { id: string };
+type Organisation = { legalName: string; tpin: string; sector: string; province: string; whatsappOptIn?: boolean };
+type Station = { code: string; name: string; province: string };
+type UserInvite = { identifier: string; name: string; role: Role; orgId?: string; stationIds?: string[] };
+
+const pageSchema = objectSchema({ after: uuid }, []);
+const idSchema = objectSchema({ id: uuid });
+const organisationColumns = 'id, legal_name AS "legalName", tpin, sector, province, whatsapp_opt_in_at AS "whatsappOptInAt"';
+const stationColumns = 'id, code, name, province';
+const userColumns = `id, name, identifier, role, status, org_id AS "orgId",
+  (SELECT a.station_id FROM moil.station_assignments a WHERE a.user_id = users.id) AS "stationId"`;
+function noBlank(s: string) {
+  const value = s.trim();
+  if (!value) throw new Problem(422, 'VALIDATION_FAILED', 'Fields cannot be blank.');
+  return value;
+}
+const page = <T extends { id: string }>(rows: T[]) => ({
+  data: rows.slice(0, 100),
+  page: { nextCursor: rows.length > 100 ? rows[99].id : null },
+});
+
+function requireOperator(actor: Actor) {
+  if (!isOperator(actor.role)) throw denied();
+}
+
+async function checkOrg(db: PoolClient, id: string) {
+  const { rowCount } = await db.query('SELECT id FROM moil.organisations WHERE id = $1', [id]);
+  if (!rowCount) throw missing();
+}
+
+export function registerDirectory(api: FastifyInstance, site: Site) {
+  api.get<{ Querystring: Page }>('/organisations', { schema: { querystring: pageSchema } },
+    async (req) => asUser(site, req, async (db, actor) => {
+      if (!isOperator(actor.role) && !actor.orgId) throw denied();
+      const result = await db.query(`SELECT ${organisationColumns} FROM moil.organisations
+        WHERE ($1::uuid IS NULL OR id > $1) AND ($2::uuid IS NULL OR id = $2) ORDER BY id LIMIT 101`,
+        [req.query.after ?? null, actor.orgId]);
+      return page(result.rows);
+    }));
+
+  api.post<{ Body: Organisation }>('/organisations', {
+    schema: { body: objectSchema({
+      legalName: text(160), tpin: { type: 'string', pattern: '^[0-9]{10}$' }, sector: text(80), province: text(80),
+      whatsappOptIn: { type: 'boolean' },
+    }, ['legalName', 'tpin', 'sector', 'province']) },
+  }, async (req, reply) => {
+    const data = await asUser(site, req, async (db, actor) => {
+      requireOperator(actor);
+      const { legalName, tpin, sector, province, whatsappOptIn = false } = req.body;
+      const { rows: [org] } = await db.query(`INSERT INTO moil.organisations (id,legal_name,tpin,sector,province,whatsapp_opt_in_at)
+        VALUES ($1,$2,$3,$4,$5, CASE WHEN $6 THEN statement_timestamp() END) RETURNING ${organisationColumns}`,
+      [randomUUID(), noBlank(legalName), tpin, noBlank(sector), noBlank(province), whatsappOptIn]);
+      await audit(db, context(req, actor), 'organisation.created', org.id, { whatsappOptIn });
+      return org;
+    });
+    return reply.code(201).send({ data });
+  });
+
+  api.get<{ Params: Id }>('/organisations/:id', { schema: { params: idSchema } },
+    async (req) => asUser(site, req, async (db, actor) => {
+      if (!isOperator(actor.role) && actor.orgId !== req.params.id) throw missing();
+      const { rows: [org] } = await db.query(`SELECT ${organisationColumns} FROM moil.organisations WHERE id = $1`, [req.params.id]);
+      if (!org) throw missing();
+      return { data: org };
+    }));
+
+  api.get<{ Params: Id; Querystring: Page }>('/organisations/:id/users', {
+    schema: { params: idSchema, querystring: pageSchema },
+  }, async (req) => asUser(site, req, async (db, actor) => {
+    if (!isOperator(actor.role) && actor.orgId !== req.params.id) throw missing();
+    if (!isOperator(actor.role) && actor.role !== 'org_admin') throw denied();
+    await checkOrg(db, req.params.id);
+    const { rows } = await db.query(`SELECT ${userColumns} FROM moil.users
+      WHERE org_id = $1 AND ($2::uuid IS NULL OR id > $2) ORDER BY id LIMIT 101`,
+      [req.params.id, req.query.after ?? null]);
+    return page(rows);
+  }));
+
+  api.get<{ Querystring: Page }>('/users', { schema: { querystring: pageSchema } },
+    async (req) => asUser(site, req, async (db, actor) => {
+      requireOperator(actor);
+      const { rows } = await db.query(`SELECT ${userColumns} FROM moil.users
+        WHERE ($1::uuid IS NULL OR id > $1) ORDER BY id LIMIT 101`, [req.query.after ?? null]);
+      return page(rows);
+    }));
+
+  api.post<{ Body: UserInvite }>('/users', {
+    schema: { body: objectSchema({
+      identifier: text(254), name: text(120), role: { type: 'string', enum: roles }, orgId: uuid,
+      stationIds: { type: 'array', items: uuid, minItems: 1, maxItems: 1 },
+    }, ['identifier', 'name', 'role']) },
+  }, async (req, reply) => {
+    await throttle(site, 'user-invite-ip', req.ip, 25, 60);
+    const data = await asUser(site, req, async (db, actor) => {
+      const { identifier, name, role, orgId = null, stationIds } = req.body;
+      if (!mayInvite(actor, role, orgId)) {
+        if (actor.role === 'org_admin' && orgId && orgId !== actor.orgId) throw missing();
+        throw denied();
+      }
+      if ((role === 'station_manager') !== Boolean(stationIds?.length)) {
+        throw new Problem(422, 'VALIDATION_FAILED', 'Assign exactly one station to a Station Manager only.');
+      }
+      if (orgId) {
+        await checkOrg(db, orgId);
+        if (role === 'org_admin') {
+          await db.query('SELECT pg_advisory_xact_lock(3445723, hashtext($1))', [orgId]);
+          if (actor.role === 'admin') {
+            const installed = await db.query(`SELECT 1 FROM moil.users WHERE org_id = $1 AND role = 'org_admin' LIMIT 1`, [orgId]);
+            if (installed.rowCount) {
+              throw new Problem(409, 'ORG_ADMIN_EXISTS', 'This organisation already has an administrator or a pending invitation.');
+            }
+          }
+        }
+      }
+      if (stationIds?.length) {
+        const stations = await db.query('SELECT id FROM moil.stations WHERE id = ANY($1::uuid[])', [stationIds]);
+        if (stations.rowCount !== stationIds.length) throw missing();
+      }
+      return await issueInvitation(db, context(req, actor), { identifier, name, role, orgId, stationIds });
+    });
+    return reply.code(201).send({ data });
+  });
+
+  api.post<{ Params: Id }>('/users/:id/invitations', { schema: { params: idSchema } },
+    async (req) => {
+      await throttle(site, 'user-invite-ip', req.ip, 25, 60);
+      return await asUser(site, req, async (db, actor) => {
+        if (!isOperator(actor.role) && actor.role !== 'org_admin') throw denied();
+        const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string }>(`
+          SELECT role, org_id, status FROM moil.users WHERE id = $1 AND ($2::uuid IS NULL OR org_id = $2) FOR UPDATE`,
+          [req.params.id, actor.orgId]);
+        if (!user || !mayInvite(actor, user.role, user.org_id)) throw missing();
+        if (user.status !== 'invited') throw new Problem(409, 'INVITE_ALREADY_ACCEPTED', 'The user has already been activated.');
+        return { data: await renewInvitation(db, context(req, actor), req.params.id) };
+      });
+    });
+
+  api.post<{ Params: Id }>('/users/:id/password-reset', { schema: { params: idSchema } }, async (req) => {
+    await throttle(site, 'password-reset-issue-ip', req.ip, 20, 60);
+    return asUser(site, req, async (db, actor) => {
+      if (!isOperator(actor.role) && actor.role !== 'org_admin') throw denied();
+      const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string }>(`
+        SELECT role,org_id,status FROM moil.users WHERE id = $1 AND ($2::uuid IS NULL OR org_id = $2) FOR UPDATE`,
+      [req.params.id, actor.orgId]);
+      if (!user || actor.id === req.params.id || !mayInvite(actor, user.role, user.org_id)
+          || (actor.role === 'org_admin' && user.role === 'org_admin')) throw missing();
+      if (user.status !== 'active') throw new Problem(409, 'ACCOUNT_NOT_ACTIVE', 'Only active accounts can reset their password.');
+      return { data: await issuePasswordReset(db, context(req, actor), req.params.id) };
+    }, 10);
+  });
+
+  api.patch<{ Params: Id; Body: { stationId: string } }>('/users/:id/station', {
+    schema: { params: idSchema, body: objectSchema({ stationId: uuid }) },
+  }, async (req) => asUser(site, req, async (db, actor) => {
+    requireOperator(actor);
+    const id = req.params.id;
+    const { stationId } = req.body;
+    const manager = await db.query(`SELECT id FROM moil.users WHERE id = $1 AND role = 'station_manager' FOR UPDATE`, [id]);
+    if (!manager.rowCount || !(await db.query('SELECT id FROM moil.stations WHERE id = $1', [stationId])).rowCount) throw missing();
+    const { rows: [previous] } = await db.query<{ station_id: string }>(
+      'SELECT station_id FROM moil.station_assignments WHERE user_id = $1', [id]);
+    if (previous?.station_id !== stationId) {
+      await db.query('DELETE FROM moil.station_assignments WHERE user_id = $1', [id]);
+      await db.query('INSERT INTO moil.station_assignments (user_id,station_id) VALUES ($1,$2)', [id, stationId]);
+      await db.query('DELETE FROM moil.sessions WHERE user_id = $1', [id]);
+      await audit(db, context(req, actor), 'user.station_reassigned', id, { stationId, previousStationId: previous?.station_id ?? null });
+    }
+    return { data: { id, stationId } };
+  }, 10));
+
+  api.get<{ Querystring: Page }>('/stations', { schema: { querystring: pageSchema } },
+    async (req) => asUser(site, req, async (db, actor) => {
+      if (!isOperator(actor.role) && actor.role !== 'station_manager') throw denied();
+      const { rows } = await db.query(`SELECT ${stationColumns} FROM moil.stations s
+        WHERE ($1::uuid IS NULL OR id > $1)
+        AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM moil.station_assignments a
+          WHERE a.user_id = $2 AND a.station_id = s.id))
+        ORDER BY id LIMIT 101`, [req.query.after ?? null, isOperator(actor.role) ? null : actor.id]);
+      return page(rows);
+    }));
+
+  api.post<{ Body: Station }>('/stations', {
+    schema: { body: objectSchema({
+      code: { type: 'string', pattern: '^[A-Z0-9-]{2,12}$' }, name: text(160), province: text(80),
+    }) },
+  }, async (req, reply) => {
+    const data = await asUser(site, req, async (db, actor) => {
+      requireOperator(actor);
+      const { code, name, province } = req.body;
+      const { rows: [station] } = await db.query(`INSERT INTO moil.stations (id,code,name,province)
+        VALUES ($1,$2,$3,$4) RETURNING ${stationColumns}`, [randomUUID(), code, noBlank(name), noBlank(province)]);
+      await audit(db, context(req, actor), 'station.created', station.id);
+      return station;
+    });
+    return reply.code(201).send({ data });
+  });
+}
