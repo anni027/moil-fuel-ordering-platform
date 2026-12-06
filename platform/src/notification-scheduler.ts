@@ -7,7 +7,7 @@ const schedulerId = 'poll-postgres-outbox';
 const startupTimeoutMs = 10_000;
 type Tick = Record<never, never>;
 
-function redisConnection(redisUrl: string): RedisOptions {
+export function redisConnection(redisUrl: string): RedisOptions {
   try {
     const url = new URL(redisUrl);
     const secure = url.protocol === 'rediss:';
@@ -25,7 +25,9 @@ function redisConnection(redisUrl: string): RedisOptions {
       password: decodeURIComponent(url.password) || undefined,
       ...(secure ? { tls: isIP(host) ? {} : { servername: host } } : {}),
       connectTimeout: 5_000,
-      commandTimeout: 10_000,
+      // Do not set commandTimeout here. BullMQ's Worker keeps a blocking Redis
+      // command open, and ioredis aborts it every few seconds, which silently
+      // breaks the scheduler connection.
       enableOfflineQueue: false,
     };
   } catch {

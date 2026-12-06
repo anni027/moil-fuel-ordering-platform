@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { Queue } from 'bullmq';
-import { startRedisNotificationScheduler } from '../dist/notification-scheduler.js';
+import { redisConnection, startRedisNotificationScheduler } from '../dist/notification-scheduler.js';
 
 test('invalid scheduler configuration cannot expose the Redis URL', () => {
   const input = { redisUrl: 'https://user:secret@example.test', intervalMs: 100, poll: async () => {} };
@@ -12,6 +12,13 @@ test('invalid scheduler configuration cannot expose the Redis URL', () => {
   assert.throws(() => startRedisNotificationScheduler({ ...input, intervalMs: 0 }), {
     message: 'Invalid MOIL_NOTIFICATION_INTERVAL_MS.',
   });
+});
+
+test('the shared connection never times out BullMQ blocking commands', () => {
+  const options = redisConnection('redis://user:secret@127.0.0.1:6379/0');
+  assert.equal(options.commandTimeout, undefined);
+  assert.equal(options.connectTimeout, 5_000);
+  assert.equal(options.enableOfflineQueue, false);
 });
 
 test('stop cancels startup and is idempotent', { timeout: 2_000 }, async () => {
