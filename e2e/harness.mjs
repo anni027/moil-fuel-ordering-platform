@@ -202,15 +202,17 @@ async function ensureOwner(api, state, password) {
 }
 
 async function findOrCreateOrg(api, state) {
+  // List routes return { data: [...], page }, and Api.call already unwraps the
+  // top-level envelope, so the value here is the row array itself.
   const listed = await api.get('/api/v1/organisations');
-  let org = listed?.data?.find((row) => row.legalName === ORG.legalName);
+  let org = listed?.find((row) => row.legalName === ORG.legalName);
   if (!org) {
     try {
       org = await api.post('/api/v1/organisations', ORG);
     } catch (error) {
       if (error.code !== 'CONFLICT') throw error;
       const again = await api.get('/api/v1/organisations');
-      org = again?.data?.find((row) => row.legalName === ORG.legalName);
+      org = again?.find((row) => row.legalName === ORG.legalName);
     }
   }
   if (!org?.id) throw new Error('The staging organisation could not be created.');
@@ -220,8 +222,16 @@ async function findOrCreateOrg(api, state) {
 
 async function findOrCreateStation(api, state) {
   const listed = await api.get('/api/v1/stations');
-  let station = listed?.data?.find((row) => row.code === STATION.code);
-  if (!station) station = await api.post('/api/v1/stations', STATION);
+  let station = listed?.find((row) => row.code === STATION.code);
+  if (!station) {
+    try {
+      station = await api.post('/api/v1/stations', STATION);
+    } catch (error) {
+      if (error.code !== 'CONFLICT') throw error;
+      const again = await api.get('/api/v1/stations');
+      station = again?.find((row) => row.code === STATION.code);
+    }
+  }
   if (!station?.id) throw new Error('The staging station could not be created.');
   state.stationId = station.id;
   return station;
@@ -229,7 +239,7 @@ async function findOrCreateStation(api, state) {
 
 async function ensureRate(api, state, station) {
   const rates = await api.get('/api/v1/rates');
-  let rate = rates?.data?.find((row) => row.stationId === station.id && row.product === RATE.product);
+  let rate = rates?.find((row) => row.stationId === station.id && row.product === RATE.product);
   if (!rate) rate = await api.post('/api/v1/rates', { stationId: station.id, ...RATE });
   if (!rate?.id) throw new Error('The staging fuel rate could not be published.');
   state.rateId = rate.id;
@@ -243,31 +253,36 @@ async function ensureCredit(api, state, org) {
   }
 }
 
-async function ensureMember(api, state, key, { identifier, name, role, extra }) {
+async function ensureMember(adminApi, state, key, { identifier, name, role, extra }) {
   const password = state.accounts[key]?.password ?? process.env.MOIL_E2E_PASSWORD;
   if (!password) throw new Error('MOIL_E2E_PASSWORD is required to create the staging test accounts.');
   const account = state.accounts[key] ?? { identifier, name, password };
   account.password = password;
   account.name = name;
 
-  const users = await api.get('/api/v1/users');
-  let user = users?.data?.find((row) => row.identifier === account.identifier);
+  // Each account needs its own cookie jar. Sharing the admin's Api instance
+  // would replace the Super Admin session with the member's session, and then
+  // the follow-up /users and password-reset calls would run with the wrong role.
+  const memberApi = () => new Api(adminApi.baseUrl);
+
+  const users = await adminApi.get('/api/v1/users');
+  let user = users?.find((row) => row.identifier === account.identifier);
   if (!user) {
-    const invitation = await api.post('/api/v1/users', { identifier: account.identifier, name, role, ...extra });
+    const invitation = await adminApi.post('/api/v1/users', { identifier: account.identifier, name, role, ...extra });
     account.userId = invitation.id;
     state.accounts[key] = account;
     saveState(state);
-    await activateInvitation(api, invitation.activationToken, account, password);
+    await activateInvitation(memberApi(), invitation.activationToken, account, password);
     saveState(state);
     return account;
   }
 
   account.userId = user.id;
   if (user.status === 'invited') {
-    const renewed = await api.post(`/api/v1/users/${user.id}/invitations`);
+    const renewed = await adminApi.post(`/api/v1/users/${user.id}/invitations`);
     state.accounts[key] = account;
     saveState(state);
-    await activateInvitation(api, renewed.activationToken, account, password);
+    await activateInvitation(memberApi(), renewed.activationToken, account, password);
     saveState(state);
     return account;
   }
@@ -276,17 +291,17 @@ async function ensureMember(api, state, key, { identifier, name, role, extra }) 
   state.accounts[key] = account;
   saveState(state);
   try {
-    await signIn(api, account);
+    await signIn(memberApi(), account);
   } catch (error) {
     if (error.code !== 'INVALID_CREDENTIALS') throw error;
     if (!account.secret) {
       throw new Error(`The password for ${account.identifier} is unknown and no authenticator secret is stored.`);
     }
-    const reset = await api.post(`/api/v1/users/${user.id}/password-reset`);
+    const reset = await adminApi.post(`/api/v1/users/${user.id}/password-reset`);
     const code = await freshCode(account);
-    await api.post('/api/v1/auth/password-reset/complete', { token: reset.resetToken, password, code });
+    await memberApi().post('/api/v1/auth/password-reset/complete', { token: reset.resetToken, password, code });
     saveState(state);
-    await signIn(api, account);
+    await signIn(memberApi(), account);
   }
   saveState(state);
   return account;

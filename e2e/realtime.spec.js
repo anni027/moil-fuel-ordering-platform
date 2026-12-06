@@ -68,16 +68,22 @@ test.setTimeout(300_000);
 test('customer bookings reach the station queue and admin audit log without a manual refresh', async ({ browser }) => {
   const site = await provision();
   const baseURL = site.baseUrl;
-  const context = await browser.newContext({ baseURL });
+  // Each role gets its own context: cookies are shared inside a context, so
+  // signing the second role in on a shared context would land on the first
+  // role's session instead of the sign-in screen.
+  const contexts = [];
+  const signInAs = async (account, roleLabel) => {
+    const context = await browser.newContext({ baseURL });
+    contexts.push(context);
+    const page = await context.newPage();
+    await signIn(page, account, roleLabel);
+    return page;
+  };
 
   try {
-    const adminPage = await context.newPage();
-    const orgPage = await context.newPage();
-    const stationPage = await context.newPage();
-
-    await signIn(adminPage, site.owner, 'Super Admin');
-    await signIn(orgPage, site.orgAdmin, 'Organisation Admin');
-    await signIn(stationPage, site.stationManager, 'Station Manager');
+    const adminPage = await signInAs(site.owner, 'Super Admin');
+    const orgPage = await signInAs(site.orgAdmin, 'Organisation Admin');
+    const stationPage = await signInAs(site.stationManager, 'Station Manager');
 
     // Admin: the audit log is the role's default screen and polls its first page.
     const auditCard = adminPage.locator('section.card').filter({
@@ -146,6 +152,6 @@ test('customer bookings reach the station queue and admin audit log without a ma
     expect(registrations).toHaveLength(0);
   } finally {
     persist(site.state);
-    await context.close();
+    for (const context of contexts) await context.close();
   }
 });
