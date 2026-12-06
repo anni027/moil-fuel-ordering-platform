@@ -20,6 +20,7 @@ import { registerManualPayments } from './manual-payments.js';
 
 export async function createApp(site: { db: Pool; origin: string; authKey: Buffer; logger?: boolean;
   dualCreditApproval?: boolean; legacyPaymentTests?: boolean }) {
+  const secure = site.origin.startsWith('https://');
   const app = Fastify({
     logger: site.logger ?? false,
     logController: new LogController({ disableRequestLogging: true }),
@@ -34,6 +35,9 @@ export async function createApp(site: { db: Pool; origin: string; authKey: Buffe
   app.addHook('onRequest', async (req, reply) => {
     reply.header('Cache-Control', 'no-store').header('X-Content-Type-Options', 'nosniff')
       .header('X-Request-Id', req.id).header('Referrer-Policy', 'no-referrer');
+    if (secure) {
+      reply.header('Strict-Transport-Security', 'max-age=86400').header('X-Robots-Tag', 'noindex, nofollow');
+    }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)
       && (req.headers.origin !== site.origin || req.headers['x-requested-with'] !== 'moil')) {
       throw new Problem(403, 'CSRF_FAILED', 'The request is not from the configured portal origin.');
@@ -76,7 +80,7 @@ export async function createApp(site: { db: Pool; origin: string; authKey: Buffe
       }
       return { data: { status: 'ready' } };
     });
-    registerAuth(api, site);
+    registerAuth(api, site, secure);
     registerDirectory(api, site);
     registerStationDays(api, site);
     registerBookings(api, site);

@@ -1,0 +1,151 @@
+import { expect, test } from '@playwright/test';
+import { freshCode, persist, provision } from './harness.mjs';
+
+const REFRESH_BUDGET_MS = 45_000;
+
+function lusakaLocal(value) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Lusaka', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(value);
+  const get = (type) => parts.find((part) => part.type === type)?.value;
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
+}
+
+function windowFor(offsetHours) {
+  const start = new Date(Date.now() + offsetHours * 3_600_000);
+  return { start: lusakaLocal(start), end: lusakaLocal(new Date(start.getTime() + 3_600_000)) };
+}
+
+async function signIn(page, account, roleLabel) {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+  await page.getByLabel('Email or phone number').fill(account.identifier);
+  await page.getByLabel('Password').fill(account.password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+
+  const verifyHeading = page.getByRole('heading', { name: 'Verify your sign-in' });
+  const signedIn = page.getByRole('button', { name: 'Sign out' });
+  await expect(verifyHeading.or(signedIn)).toBeVisible({ timeout: 30_000 });
+  if (await verifyHeading.isVisible()) {
+    await page.getByLabel('Authenticator code').fill(await freshCode(account));
+    await page.getByRole('button', { name: 'Verify code' }).click();
+    await expect(signedIn).toBeVisible({ timeout: 30_000 });
+  }
+  await expect(page.getByText(roleLabel, { exact: true })).toBeVisible();
+}
+
+async function bookTicket(page, station, volumeLitres, vehicleRef) {
+  const { start, end } = windowFor(2);
+  await page.getByLabel('Station and fuel').selectOption({
+    label: `${station.name} (${station.code}) — Diesel`,
+  });
+  await page.getByLabel('Volume (litres)').fill(String(volumeLitres));
+  await page.getByLabel('Vehicle registration').fill(vehicleRef);
+  await page.getByLabel('Driver name').fill('E2E Driver');
+  await page.getByLabel('Synthetic driver ID reference').fill('SYN-ID-123');
+  await page.getByLabel('Synthetic driver licence reference').fill('SYN-LIC-456');
+  await page.getByLabel('Collection window starts').fill(start);
+  await page.getByLabel('Collection window ends').fill(end);
+
+  await page.getByRole('button', { name: 'Preview booking' }).click();
+  const confirm = page.getByRole('button', { name: 'Confirm booking' });
+  await expect(confirm).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('heading', { name: 'Booking quote' })).toBeVisible();
+
+  const createdAt = Date.now();
+  await confirm.click();
+  const receipt = page.getByRole('status').filter({ hasText: 'Booking confirmed:' });
+  await expect(receipt).toBeVisible({ timeout: 30_000 });
+  const ticketNo = (await receipt.locator('strong').innerText()).trim();
+  expect(ticketNo).toMatch(/^TKT-/);
+  return { ticketNo, createdAt };
+}
+
+test.describe.configure({ mode: 'serial' });
+test.setTimeout(300_000);
+
+test('customer bookings reach the station queue and admin audit log without a manual refresh', async ({ browser }) => {
+  const site = await provision();
+  const baseURL = site.baseUrl;
+  const context = await browser.newContext({ baseURL });
+
+  try {
+    const adminPage = await context.newPage();
+    const orgPage = await context.newPage();
+    const stationPage = await context.newPage();
+
+    await signIn(adminPage, site.owner, 'Super Admin');
+    await signIn(orgPage, site.orgAdmin, 'Organisation Admin');
+    await signIn(stationPage, site.stationManager, 'Station Manager');
+
+    // Admin: the audit log is the role's default screen and polls its first page.
+    const auditCard = adminPage.locator('section.card').filter({
+      has: adminPage.getByRole('heading', { name: 'Audit log', exact: true }),
+    });
+    await expect(auditCard).toBeVisible();
+    await expect(auditCard.getByText(/Checks for updates every 30 seconds/)).toBeVisible();
+
+    // Station manager: select the assigned station and wait for the live queue.
+    await expect(stationPage.getByRole('heading', { name: 'Assigned stations' })).toBeVisible();
+    const stationSelect = stationPage.getByLabel('Station');
+    await expect(stationSelect).toBeEnabled({ timeout: 20_000 });
+    await stationSelect.selectOption({ label: `${site.station.name} (${site.station.code}) — Lusaka` });
+    await expect(stationPage.getByRole('heading', { name: 'Station queue' })).toBeVisible();
+    await expect(stationPage.getByText(/Checks for updates every 30 seconds/)).toBeVisible();
+
+    // Remount the admin audit screen so its 30-second window starts at booking time.
+    await adminPage.getByRole('tab', { name: 'Controls' }).click();
+    await adminPage.getByRole('tab', { name: 'Reports' }).click();
+    await expect(auditCard.getByText(/Loading audit events/)).toHaveCount(0, { timeout: 20_000 });
+    const auditBaseline = await auditCard.getByText('ticket.booked', { exact: true }).count();
+
+    // 1) Customer books in the browser, with no reload on the other two screens.
+    const first = await bookTicket(orgPage, site.station, 500, 'E2E-1001');
+
+    await expect(stationPage.getByText(first.ticketNo, { exact: true })).toBeVisible({ timeout: REFRESH_BUDGET_MS });
+    const stationLatencyMs = Date.now() - first.createdAt;
+
+    await expect.poll(
+      () => auditCard.getByText('ticket.booked', { exact: true }).count(),
+      { timeout: REFRESH_BUDGET_MS, intervals: [500, 1_000, 2_000] },
+    ).toBeGreaterThan(auditBaseline);
+    const adminLatencyMs = Date.now() - first.createdAt;
+
+    console.log(`[realtime] first booking ${first.ticketNo}: station queue ${stationLatencyMs} ms, admin audit ${adminLatencyMs} ms`);
+
+    // 2) A second booking proves the screens keep polling, not just one reload.
+    await orgPage.getByRole('button', { name: /Done/ }).click();
+    await stationPage.getByRole('tab', { name: 'Station day' }).click();
+    await adminPage.getByRole('tab', { name: 'Controls' }).click();
+    await adminPage.getByRole('tab', { name: 'Reports' }).click();
+    await expect(auditCard.getByText(/Loading audit events/)).toHaveCount(0, { timeout: 20_000 });
+    const secondBaseline = await auditCard.getByText('ticket.booked', { exact: true }).count();
+
+    const second = await bookTicket(orgPage, site.station, 250, 'E2E-1002');
+    expect(second.ticketNo).not.toBe(first.ticketNo);
+
+    await expect(stationPage.getByText(second.ticketNo, { exact: true })).toBeVisible({ timeout: REFRESH_BUDGET_MS });
+    const secondStationLatencyMs = Date.now() - second.createdAt;
+
+    await expect.poll(
+      () => auditCard.getByText('ticket.booked', { exact: true }).count(),
+      { timeout: REFRESH_BUDGET_MS, intervals: [500, 1_000, 2_000] },
+    ).toBeGreaterThan(secondBaseline);
+    const secondAdminLatencyMs = Date.now() - second.createdAt;
+
+    console.log(`[realtime] second booking ${second.ticketNo}: station queue ${secondStationLatencyMs} ms, admin audit ${secondAdminLatencyMs} ms`);
+
+    expect(stationLatencyMs).toBeLessThan(REFRESH_BUDGET_MS);
+    expect(adminLatencyMs).toBeLessThan(REFRESH_BUDGET_MS);
+    expect(secondStationLatencyMs).toBeLessThan(REFRESH_BUDGET_MS);
+    expect(secondAdminLatencyMs).toBeLessThan(REFRESH_BUDGET_MS);
+
+    // The service worker must not be registered on the platform portal.
+    const registrations = await adminPage.evaluate(() => navigator.serviceWorker.getRegistrations());
+    expect(registrations).toHaveLength(0);
+  } finally {
+    persist(site.state);
+    await context.close();
+  }
+});

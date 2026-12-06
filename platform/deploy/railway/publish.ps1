@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][guid]$ProjectId,
     [string]$Message = 'MOIL private staging',
+    [ValidateSet('staging','production')][string]$Environment = 'staging',
     [switch]$WithPortal
 )
 
@@ -31,7 +32,7 @@ try {
         }
         Remove-Item -LiteralPath $build -Recurse -Force
     }
-    railway up $scratch --path-as-root --project "$ProjectId" --environment staging --service api --ci --message $Message
+    railway up $scratch --path-as-root --project "$ProjectId" --environment $Environment --service api --ci --message $Message
     if ($LASTEXITCODE -ne 0) { throw 'Railway build or upload failed.' }
 } finally {
     Remove-Item -LiteralPath $scratch -Recurse -Force

@@ -1,35 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Card, Chip, Empty, Table, dt } from '../ui.jsx';
-import { post, request } from './api.js';
+import { post } from './api.js';
+import { WORKSPACE_REFRESH_MS } from './auto-refresh.js';
 import { bookingCreatePayload, bookingPreviewPayload, fuel, litres, money, newKey, syntheticRefPattern } from './booking-values.js';
 import { LabeledField, Message, QrCanvas, useSubmission } from './controls.jsx';
+import { AutoRefreshState, DataState, PageControls, usePagedData } from './workspace-controls.jsx';
+import { useData } from './workspace-data.js';
 
 const blankDraft = {
   rate: '', litres: '', vehicleRef: '', driverName: '', driverIdRef: '', driverLicenceRef: '', start: '', end: '',
 };
 const rateOption = (rate) => `${rate.stationId}:${rate.product}`;
 const syntheticRefInput = { autoComplete: 'off', autoCapitalize: 'characters', spellCheck: false, pattern: syntheticRefPattern, required: true };
-
-function useData(path, onSessionExpired) {
-  const [version, setVersion] = useState(0);
-  const [state, setState] = useState(null);
-  useEffect(() => {
-    if (!path) return;
-    const controller = new AbortController();
-    request(path, { signal: controller.signal }).then((result) => {
-      if (!controller.signal.aborted) setState({ path, version, result });
-    }).catch((error) => {
-      if (controller.signal.aborted) return;
-      if (error.code === 'AUTH_REQUIRED') onSessionExpired();
-      else setState({ path, version, error: error.message });
-    });
-    return () => controller.abort();
-  }, [path, version, onSessionExpired]);
-  return {
-    ...(state?.path === path && state.version === version ? state : {}),
-    reload: () => setVersion((current) => current + 1),
-  };
-}
 
 export default function Organisation({ canBook, onSessionExpired }) {
   const [ticketsVersion, setTicketsVersion] = useState(0);
@@ -116,13 +98,13 @@ function Booking({ onSessionExpired, onCreated }) {
     });
   };
 
-  const listed = rates.result?.data;
+  const listed = rates.loading ? undefined : rates.result?.data;
   return (
     <Card title="Book fuel">
       {created ? <Receipt ticket={created} onDismiss={() => setCreated(null)} onSessionExpired={onSessionExpired} />
         : <>
           <Message>{error}</Message>
-          {rates.error
+          {!rates.loading && rates.error
             ? <><Message>{rates.error}</Message><button className="btn ghost" onClick={rates.reload}>Reload rates</button></>
             : !listed
               ? <p className="muted" role="status">Loading published rates…</p>
@@ -293,27 +275,18 @@ const ticketColumns = [
 ];
 
 function Tickets({ onSessionExpired }) {
-  const [cursors, setCursors] = useState([]);
-  const after = cursors.at(-1);
-  const tickets = useData(after ? `/tickets?after=${encodeURIComponent(after)}` : '/tickets', onSessionExpired);
-  const { data, page } = tickets.result ?? {};
+  const tickets = usePagedData('/tickets', onSessionExpired, undefined, { autoRefreshMs: WORKSPACE_REFRESH_MS });
+  const data = tickets.result?.data;
 
   return (
-    <Card title="Organisation tickets" actions={<button type="button" className="btn ghost" onClick={tickets.reload}>
+    <Card title="Organisation tickets" actions={<button type="button" className="btn ghost" onClick={tickets.reload} disabled={tickets.loading}>
       Refresh tickets
     </button>}>
-      <Message>{tickets.error}</Message>
-      {!tickets.error && !data && <p className="muted" role="status">Loading tickets…</p>}
+      <AutoRefreshState state={tickets} />
+      <DataState state={tickets} label="tickets" />
       {data && <Table cols={ticketColumns} rows={data} empty="No tickets on this page." />}
       {data?.length > 0 && <p className="muted">Collection codes are not listed. Ticket cancellation is not available in this portal.</p>}
-      {(cursors.length > 0 || page?.nextCursor) && (
-        <div className="row wrap mt">
-          <button type="button" className="btn ghost" disabled={!cursors.length}
-            onClick={() => setCursors((current) => current.slice(0, -1))}>Previous page</button>
-          <button type="button" className="btn ghost" disabled={!page?.nextCursor}
-            onClick={() => setCursors((current) => [...current, page.nextCursor])}>Next page</button>
-        </div>
-      )}
+      <PageControls state={tickets} />
     </Card>
   );
 }

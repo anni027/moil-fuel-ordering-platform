@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node", "@fastify/cookie"]
+  },
+  "include": ["src/notification-worker.ts"]
+}

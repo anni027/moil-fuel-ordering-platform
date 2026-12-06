@@ -16,7 +16,7 @@ export async function request(path, { method = 'GET', body, key, signal } = {}) 
     mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
   }).catch((error) => {
     if (error.name === 'AbortError') throw error;
-    throw new ApiError('Cannot reach the staging API. Check the SSH tunnel and try again.');
+    throw new ApiError('Cannot reach the staging API. Check your connection and try again.');
   });
 
   if (response.status === 204) return null;
@@ -25,7 +25,7 @@ export async function request(path, { method = 'GET', body, key, signal } = {}) 
     throw new ApiError(payload.detail, response.status, payload.code);
   }
   if (response.ok && payload && Object.hasOwn(payload, 'data')) return payload;
-  throw new ApiError('The staging API did not return a valid response. Check the SSH tunnel and try again.');
+  throw new ApiError('The staging API did not return a valid response. Reload the demo and try again.');
 }
 
 export const post = (path, body, key) => request(path, { method: 'POST', body, key });

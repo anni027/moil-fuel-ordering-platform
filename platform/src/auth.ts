@@ -8,7 +8,6 @@ import { authRequired, context, missing, objectSchema, Problem, text, uuid } fro
 
 export const cookie = 'moil_platform_sid';
 const cookiePath = '/api/v1';
-const cookieOptions = { path: cookiePath, sameSite: 'strict' as const, httpOnly: true };
 const credentialError = () => new Problem(401, 'INVALID_CREDENTIALS', 'The identifier or password is incorrect.');
 const invalidInvitation = () => new Problem(410, 'INVITATION_UNAVAILABLE', 'This invitation is invalid, expired, or already accepted.');
 const invalidMfa = () => new Problem(401, 'MFA_INVALID', 'Enter an unused code from your authenticator.');
@@ -100,11 +99,12 @@ async function newSession(db: PoolClient, userId: string, authenticated: boolean
   return { token, maxAge };
 }
 
-function sessionCookie(reply: FastifyReply, session: { token: string; maxAge: number }) {
-  reply.setCookie(cookie, session.token, { ...cookieOptions, maxAge: session.maxAge });
-}
+export function registerAuth(api: FastifyInstance, site: Site, secure: boolean) {
+  const cookieOptions = { path: cookiePath, sameSite: 'strict' as const, httpOnly: true, secure };
+  function sessionCookie(reply: FastifyReply, session: { token: string; maxAge: number }) {
+    reply.setCookie(cookie, session.token, { ...cookieOptions, maxAge: session.maxAge });
+  }
 
-export function registerAuth(api: FastifyInstance, site: Site) {
   api.post<{ Body: { token: string; password: string; code?: string } }>('/auth/password-reset/complete', {
     schema: { body: objectSchema({ token: text(43, 43), password: text(256, 12), code: text(6, 6) }, ['token', 'password']) },
   }, async (req, reply) => {
@@ -178,9 +178,11 @@ export function registerAuth(api: FastifyInstance, site: Site) {
       const result = await db.query(`UPDATE moil.invitations SET accepted_at = now(), pending_mfa_secret = NULL
         WHERE user_id = $1 AND expires_at > statement_timestamp()`, [invite.id]);
       if (result.rowCount !== 1) throw invalidInvitation();
+      const mfaSecret = step !== null ? invite.pending_mfa_secret : createMfaSecret();
+      const mfaLastStep = step !== null ? step : 0;
       await db.query(`UPDATE moil.users SET status = 'active', password_hash = $2, mfa_secret = $3,
         mfa_last_step = $4, verified_at = now() WHERE id = $1`,
-        [invite.id, passwordHash, invite.pending_mfa_secret, step]);
+        [invite.id, passwordHash, mfaSecret, mfaLastStep]);
       await audit(db, context(req, userActor(invite)), 'user.activated', invite.id, { mfaEnrolled: step !== null });
     });
     return reply.code(204).send();
@@ -201,7 +203,7 @@ export function registerAuth(api: FastifyInstance, site: Site) {
       await transaction(site.db, (db) => audit(db, context(req), 'auth.login_failed'));
       throw credentialError();
     }
-    const done = !user.mfa_secret && !requiresMfa(user.role);
+    const done = !requiresMfa(user.role) || !user.mfa_secret;
     const session = await transaction(site.db, async (db) => {
       // Re-check account state after the KDF, before issuing a session.
       const check = await db.query(`SELECT id FROM moil.users WHERE id = $1 AND status = 'active'

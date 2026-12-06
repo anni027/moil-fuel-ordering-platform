@@ -10,3 +10,18 @@ backup-qa
 .env
 .dev-keys
 *.db
+
+# Local operational helpers that may contain credentials
+/authAccount.new.mjs
+/clear-mfa.cjs
+/helper.new.ps1
+/reset-demo.ps1
+/tmp-clear-mfa.cjs
+/platform/test/debug-*.mjs
+/platform/test/railway-demo.test.mjs
+/platform/*.deb
+
+# Playwright output and synthetic staging credentials
+/playwright-report
+/test-results
+/.qa/

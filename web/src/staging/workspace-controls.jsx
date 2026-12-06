@@ -12,6 +12,15 @@ export function DataState({ state, label }) {
   return null;
 }
 
+export function AutoRefreshState({ state }) {
+  if (!state.autoRefreshMs || state.autoRefreshStopped) return null;
+  if (state.autoRefreshFailed) return <p className="muted" role="status">
+    {state.result ? 'Couldn’t refresh automatically. Showing results from the last successful check.' : 'Couldn’t refresh automatically.'}
+    {' '}We’ll retry while you’re using this tab.
+  </p>;
+  return <p className="muted">Checks for updates every {state.autoRefreshMs / 1000} seconds while you’re using this tab.</p>;
+}
+
 export function WriteState({ write }) {
   return <><Message>{write.error}</Message><Message tone="ok">{write.notice}</Message></>;
 }
@@ -25,9 +34,10 @@ export function Form({ onSubmit, label, disabled, children }) {
   </form>;
 }
 
-export function usePagedData(path, onSessionExpired, query) {
+export function usePagedData(path, onSessionExpired, query, { autoRefreshMs = 0, firstPageOnly = false } = {}) {
   const [pages, setPages] = useState([]);
-  const state = useData(apiPath(path, { ...query, after: pages.at(-1) }), onSessionExpired);
+  const state = useData(apiPath(path, { ...query, after: pages.at(-1) }), onSessionExpired,
+    firstPageOnly && pages.length ? 0 : autoRefreshMs);
   return {
     ...state, canGoBack: pages.length > 0, canGoNext: Boolean(state.result?.page?.nextCursor ?? state.result?.nextAfter),
     previous: () => setPages((current) => current.slice(0, -1)),
@@ -69,6 +79,7 @@ export function DirectoryCard({ title, state, children, empty }) {
   return <Card title={title} actions={
     <button type="button" className="btn ghost" onClick={state.reload} disabled={state.loading}>Refresh</button>
   }>
+    <AutoRefreshState state={state} />
     <DataState state={state} label={title.toLowerCase()} />
     {list && (list.length ? children(list) : <Empty>{empty}</Empty>)}
     <PageControls state={state} />

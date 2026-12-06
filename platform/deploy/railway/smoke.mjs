@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 
-const origin = 'http://127.0.0.1:8081';
-const request = (path, options) => fetch(`${origin}${path}`, { signal: AbortSignal.timeout(10_000), ...options });
+const origin = process.env.MOIL_SMOKE_ORIGIN ?? 'http://127.0.0.1:8081';
+const request = (path, options) => fetch(`${origin}${path}`, {
+  signal: AbortSignal.timeout(10_000), redirect: 'error', ...options,
+});
 
 const live = await request('/healthz');
 assert.equal(live.status, 200);
@@ -14,6 +16,7 @@ assert.deepEqual(await ready.json(), { data: { status: 'ready' } });
 const protectedRoute = await request('/api/v1/auth/me');
 assert.equal(protectedRoute.status, 401);
 assert.equal(protectedRoute.headers.get('cache-control'), 'no-store');
+assert.equal(protectedRoute.headers.get('www-authenticate'), null);
 
 const crossOrigin = await request('/api/v1/auth/logout', {
   method: 'POST',
@@ -56,6 +59,7 @@ if (process.argv.includes('--station')) {
 if (process.argv.includes('--portal')) {
   const response = await request('/');
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get('www-authenticate'), null);
   assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
   const html = await response.text();
   assert.match(html, /name="moil-build" content="platform-staging"/);

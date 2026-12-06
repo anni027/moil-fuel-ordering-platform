@@ -4,7 +4,7 @@ import { checkRuntime, pool } from './db.js';
 import { registerStagingPortal } from './staging-portal.js';
 
 try {
-  const { databaseUrl, port, origin, authKey } = config();
+  const { databaseUrl, port, origin, authKey, host } = config();
   const db = pool(databaseUrl);
   db.on('error', () => process.stderr.write('An idle database connection failed.\n'));
   try {
@@ -15,7 +15,7 @@ try {
       await registerStagingPortal(app, new URL('../portal/', import.meta.url));
     }
     app.addHook('onClose', async () => db.end());
-    await app.listen({ host: '127.0.0.1', port });
+    await app.listen({ host, port });
     for (const signal of ['SIGINT', 'SIGTERM'] as const) {
       process.once(signal, () => void app.close().catch(() => { process.exitCode = 1; }));
     }

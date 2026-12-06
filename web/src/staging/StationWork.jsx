@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Card, Chip, Table, dt } from '../ui.jsx';
 import { post } from './api.js';
+import { WORKSPACE_REFRESH_MS } from './auto-refresh.js';
 import { fuel, litres, syntheticRefPattern } from './booking-values.js';
 import { LabeledField, Message } from './controls.jsx';
 import StationEvidence, { CollectionResult } from './StationEvidence.jsx';
@@ -18,7 +19,8 @@ const queueColumns = [
 ];
 
 export default function StationWork({ day, enabled, allowNew, onSessionExpired, onLock, onRecorded }) {
-  const queue = usePagedData('/station/queue', onSessionExpired, { stationId: day.stationId });
+  const queue = usePagedData('/station/queue', onSessionExpired, { stationId: day.stationId },
+    { autoRefreshMs: WORKSPACE_REFRESH_MS });
   const [selected, setSelected] = useState(null);
   const [checked, setChecked] = useState(null);
   const [verified, setVerified] = useState(null);

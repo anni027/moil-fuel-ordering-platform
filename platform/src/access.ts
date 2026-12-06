@@ -5,7 +5,8 @@ export const roles = ['super_admin', 'admin', 'station_manager', 'org_admin',
 export type Role = (typeof roles)[number];
 export type Actor = { id: string; name: string; role: Role; orgId: string | null };
 export const isOperator = (role: Role) => role === 'super_admin' || role === 'admin';
-export const requiresMfa = (role: Role) => isOperator(role) || role === 'station_manager' || role === 'org_admin';
+export const requiresMfa = (role: Role) => process.env.MOIL_DEMO_NO_MFA !== '1'
+  && (isOperator(role) || role === 'station_manager' || role === 'org_admin');
 export const orgRole = (role: Role) => role.startsWith('org_');
 
 // Platform hierarchy and org-local invitations are deliberately independent.

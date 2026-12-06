@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { formatMoney, formatVolume, parseTransportConfig, renderNotification,
-  runNotificationWorker } from '../dist/notifications.js';
+  runNotificationWorker, startNotificationLoop } from '../dist/notifications.js';
 
 const job = (overrides = {}) => ({
   delivery_id: '1', intent_id: '1', event: 'ticket.booked', entity_id: '00000000-0000-0000-0000-000000000001',
@@ -83,6 +86,67 @@ test('dry-run simulates every delivery', async () => {
   const summary = await runNotificationWorker({ db, config: parseTransportConfig({}), dryRun: true });
   assert.deepEqual(summary, { claimed: 1, sent: 0, simulated: 1, skipped: 0, failed: 0 });
   assert.equal(db.finished[0].providerId, 'dry-run');
+});
+
+test('the loop starts immediately, forwards dry-run and drains an in-flight batch', async () => {
+  const db = fakeDb([job()]);
+  const query = db.query;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let claims = 0;
+  db.query = async (sql, values) => {
+    if (sql.includes('claim_notification_jobs')) {
+      claims += 1;
+      await gate;
+    }
+    return query(sql, values);
+  };
+  const loop = startNotificationLoop({ db, config: parseTransportConfig({}), intervalMs: 5, dryRun: true });
+  assert.equal(claims, 1);
+  assert.equal(loop.paused, false);
+  const stopped = loop.stop();
+  assert.equal(db.finished.length, 0);
+  release();
+  await stopped;
+  assert.equal(db.finished[0].status, 'simulated');
+  assert.equal(claims, 1);
+});
+
+test('the loop with both transports disabled leaves the queue untouched', async () => {
+  let queries = 0;
+  const loop = startNotificationLoop({
+    db: { query: async () => { queries += 1; return { rows: [] }; } },
+    config: parseTransportConfig({}),
+  });
+  await loop.stop();
+  assert.equal(loop.paused, true);
+  assert.equal(queries, 0);
+});
+
+test('the standalone paused loop keeps the worker process alive', { timeout: 5_000 }, async () => {
+  const script = fileURLToPath(new URL('../dist/notification-worker.js', import.meta.url));
+  const child = spawn(process.execPath, [script, '--loop'], {
+    env: { ...process.env, MOIL_EMAIL_TRANSPORT: 'disabled', MOIL_WHATSAPP_TRANSPORT: 'disabled',
+      MOIL_NOTIFICATION_INTERVAL_MS: '30000', MOIL_NOTIFICATION_BATCH: '20',
+      MOIL_NOTIFICATION_REDIS_URL: '',
+      MOIL_DATABASE_URL: 'postgresql://unused@127.0.0.1:1/unused' },
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  const exited = once(child, 'exit');
+  try {
+    const line = await Promise.race([
+      once(child.stdout, 'data').then(([data]) => String(data)),
+      exited.then(() => { throw new Error('Worker exited before startup.'); }),
+    ]);
+    assert.match(line, /"paused":true/);
+    // A ref'ed timer (not the database pool) must keep the paused process alive.
+    const alive = await Promise.race([exited.then(() => false),
+      new Promise((resolve) => setTimeout(resolve, 100, true))]);
+    assert.equal(alive, true);
+  } finally {
+    child.kill();
+    await exited;
+  }
 });
 
 test('one failed delivery does not stop the rest of the batch', async () => {

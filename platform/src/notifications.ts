@@ -253,24 +253,40 @@ export async function runNotificationWorker(input: {
 }
 
 export function startNotificationLoop(input: {
-  db: Queryable; config: TransportConfig; intervalMs?: number; limit?: number; log?: Pick<Console, 'error' | 'warn'>;
+  db: Queryable; config: TransportConfig; intervalMs?: number; limit?: number; dryRun?: boolean;
+  log?: Pick<Console, 'error' | 'warn'>;
 }) {
   const log = input.log ?? console;
-  let running = false;
+  const intervalMs = input.intervalMs ?? 30_000;
+  if (!Number.isInteger(intervalMs) || intervalMs < 1 || intervalMs > 2_147_483_647) {
+    throw new Error('Invalid MOIL_NOTIFICATION_INTERVAL_MS.');
+  }
+  const paused = !input.dryRun && input.config.email.kind === 'disabled' && input.config.whatsapp.kind === 'disabled';
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const tick = async () => {
-    if (running) return;
-    running = true;
+    if (paused) return;
     try {
-      await runNotificationWorker({ db: input.db, config: input.config, limit: input.limit, log });
+      await runNotificationWorker({ db: input.db, config: input.config, limit: input.limit, dryRun: input.dryRun, log });
     } catch (error) {
-      log.error?.(`Notification worker run failed: ${error instanceof Error ? error.message : error}`);
-    } finally {
-      running = false;
+      log.error?.('Notification worker batch failed.');
     }
   };
-  const timer = setInterval(() => void tick(), input.intervalMs ?? 30_000);
-  timer.unref?.();
-  return { stop: () => clearInterval(timer) };
+  let running: Promise<void>;
+  const run = () => {
+    running = tick().finally(() => {
+      if (!stopped) timer = setTimeout(run, intervalMs);
+    });
+  };
+  run();
+  return {
+    paused,
+    async stop() {
+      stopped = true;
+      clearTimeout(timer);
+      await running;
+    },
+  };
 }
 
 export function registerNotifications(api: FastifyInstance, site: Site) {

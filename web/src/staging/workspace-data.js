@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { post, request } from './api.js';
 import { newKey } from './booking-values.js';
 import { useSubmission } from './controls.jsx';
+import { startAutoRefresh } from './auto-refresh.js';
 
 export const apiPath = (path, query) => {
   const params = new URLSearchParams();
@@ -12,23 +13,56 @@ export const apiPath = (path, query) => {
 };
 export const byId = (path, id) => `${path}/${encodeURIComponent(id)}`;
 
-export function useData(path, onSessionExpired) {
+export function useData(path, onSessionExpired, autoRefreshMs = 0) {
   const [version, setVersion] = useState(0);
   const [state, setState] = useState(null);
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
-    request(path, { signal: controller.signal }).then((result) => {
-      if (!controller.signal.aborted) setState({ path, version, result });
-    }).catch((error) => {
+    const startedAt = Date.now();
+    let stopAutoRefresh;
+    const load = async (signal) => {
+      const result = await request(path, { signal });
+      if (signal.aborted) throw signal.reason;
+      if (autoRefreshMs && !Array.isArray(result?.data)) throw new Error('The API did not return a list. Try refreshing again.');
+      setState({ path, version, result });
+    };
+    load(controller.signal).catch((error) => {
       if (controller.signal.aborted) return;
-      if (error.code === 'AUTH_REQUIRED') onSessionExpired();
-      else setState((previous) => ({ path, version, error: error.message, result: previous?.path === path ? previous.result : undefined }));
+      if (error.code === 'AUTH_REQUIRED') {
+        onSessionExpired();
+        return 'stop';
+      }
+      const inaccessible = [401, 403, 404].includes(error.status);
+      setState((previous) => ({ path, version, error: error.message, autoRefreshStopped: inaccessible,
+        result: !inaccessible && previous?.path === path ? previous.result : undefined }));
+      if (inaccessible) return 'stop';
+    }).then((outcome) => {
+      if (!autoRefreshMs || controller.signal.aborted || outcome === 'stop') return;
+      stopAutoRefresh = startAutoRefresh(load, {
+        intervalMs: autoRefreshMs,
+        startedAt,
+        onError: (error) => {
+          if ([401, 403, 404].includes(error.status)) {
+            // Do not show inaccessible records or automatically navigate away
+            // from a draft. The next manual action uses the normal sign-in flow.
+            setState({ path, version, error: error.status === 401
+              ? 'Your session expired. Use Refresh to sign in again.' : error.message,
+            autoRefreshStopped: true });
+            return 'stop';
+          }
+          setState((previous) => ({ ...previous, autoRefreshFailed: true }));
+        },
+      });
     });
-    return () => controller.abort();
-  }, [path, version, onSessionExpired]);
+    return () => {
+      controller.abort();
+      stopAutoRefresh?.();
+    };
+  }, [path, version, onSessionExpired, autoRefreshMs]);
   return {
     ...(state?.path === path ? state : {}),
+    autoRefreshMs,
     loading: Boolean(path) && (state?.path !== path || state?.version !== version),
     reload: () => setVersion((current) => current + 1),
   };

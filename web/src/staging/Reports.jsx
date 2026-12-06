@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { Card, Chip, Kpi, Table, day as displayDate, dt } from '../ui.jsx';
+import { WORKSPACE_REFRESH_MS } from './auto-refresh.js';
 import { money } from './booking-values.js';
 import { Message } from './controls.jsx';
 import { bucketLabel, csvFilename } from './report-values.js';
-import { DataState, PageControls, usePagedData } from './workspace-controls.jsx';
+import { AutoRefreshState, DataState, PageControls, usePagedData } from './workspace-controls.jsx';
 import { useData } from './workspace-data.js';
 
 const litres = (ml) => `${Number(ml / 1000).toLocaleString('en-ZM')} L`;
@@ -18,7 +19,8 @@ export default function Reports({ onSessionExpired }) {
   const ageing = useData('/admin/reports/ageing', onSessionExpired);
   const performance = useData(`/admin/reports/station-performance?days=${days}`, onSessionExpired);
   const deliveries = useData('/admin/notification-deliveries', onSessionExpired);
-  const audit = usePagedData('/admin/audit', onSessionExpired);
+  const audit = usePagedData('/admin/audit', onSessionExpired, undefined,
+    { autoRefreshMs: WORKSPACE_REFRESH_MS, firstPageOnly: true });
 
   const download = async (report) => {
     setExporting(report);
@@ -170,6 +172,7 @@ export default function Reports({ onSessionExpired }) {
     <Card title="Audit log" actions={
       <button type="button" className="btn ghost" onClick={audit.reload} disabled={audit.loading}>Refresh</button>
     }>
+      <AutoRefreshState state={audit} />
       <DataState state={audit} label="audit events" />
       {audit.result && <Table rows={audit.result.data} empty="No audit events yet." cols={[
         { h: 'When', f: (r) => dt(r.occurredAt) },

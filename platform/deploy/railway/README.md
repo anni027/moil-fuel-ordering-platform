@@ -10,11 +10,41 @@ fresh private database if the previous ZMW staging database contains monetary
 records. Migration `0013` refuses to change such a database. Leave the old
 deployment and records intact until a separate USD staging setup is approved.
 
-## Access
+## Owner demo over HTTPS
 
-The API listens on container loopback only. Neither service needs a public
-domain or TCP proxy. Use a Railway account with access to the staging project
-and an SSH key registered with that account.
+The optional HTTPS demo is for synthetic data only. The `*.up.railway.app`
+URL opens the MOIL sign-in page directly. Reviewers use their assigned app
+account and authenticator, with no separate browser password.
+PostgreSQL has no public endpoint.
+
+To enable this mode, set `MOIL_RAILWAY_DEMO=1` and assign a Railway-provided
+HTTPS domain to **api only**, targeting port `8081`, then deploy with
+`-WithPortal`. Leave `MOIL_ORIGIN` unset so the app uses the Railway HTTPS
+origin. The app refuses to start with a domain unless demo mode is enabled.
+
+Run `node deploy/railway/smoke.mjs --portal --station` from `platform/`
+with `MOIL_SMOKE_ORIGIN` set to the HTTPS origin. The smoke test checks that
+the sign-in page loads without credentials and app data still requires login.
+
+## Three-service Singapore demo
+
+In a dedicated Railway project, put `frontend`, `api`, and `postgres` in
+Singapore. The default environment can be named `production` in Railway, but
+the platform still runs in staging mode with synthetic data only.
+Expose only `frontend`: give it a Railway HTTPS domain targeting port `8080`.
+Prepare the database as below. Set `MOIL_RAILWAY_PRIVATE_API=1` and
+`MOIL_ORIGIN=https://<frontend-domain>` on `api`, with no API domain or TCP
+proxy. From `platform/`, run `publish.ps1 -ProjectId <id> -Environment production`
+without `-WithPortal`, then `publish-frontend.ps1 -ProjectId <id>` (both with
+`pwsh -File`). Nginx serves the portal and forwards `/api/v1/` on the Railway
+private network, keeping cookies and the original browser origin intact.
+Use the frontend URL as `MOIL_SMOKE_ORIGIN` to verify all three services.
+
+## SSH-only access (default)
+
+Without a domain and demo mode, the API listens on container loopback.
+Use a Railway account with access to the staging project and an SSH key
+registered with that account.
 
 1. In the `staging` environment, select `api` and copy its **Service Instance
    ID** from the Railway command palette. The Service ID is different.
@@ -46,7 +76,8 @@ production data here. A single replica and volume are for testing, not HA or DR.
 1. Create a dedicated project with a `staging` environment and two services:
    `api` (empty source) and `postgres` (image `postgres:16-bookworm`). Set
    both services to **one Singapore replica and no other regions** before
-   starting them. Do not provision domains or proxies.
+   starting them. Do not provision a domain or TCP proxy for PostgreSQL.
+   Leave the API without a domain unless configuring the HTTPS owner demo.
 2. Before the first database deploy, mount a volume at `/var/lib/postgresql/data`.
    Set `PGDATA=/var/lib/postgresql/data/pgdata`, `POSTGRES_DB=moil_staging`, and
    `POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=scram-sha-256`.
@@ -70,7 +101,7 @@ production data here. A single replica and volume are for testing, not HA or DR.
    This uploads only the API build sources. To include the React staging
    portal, first run `npm ci` at the repo root and then pass `-WithPortal` to
    the publisher. It ships only the built HTML and assets, never the prototype
-   server or its service worker. Verify the region and run readiness over SSH.
+    server or its service worker. Verify the region and test the configured access mode.
    An active Railway deployment alone does not prove that the API is healthy.
 
 ## Invite a synthetic administrator
