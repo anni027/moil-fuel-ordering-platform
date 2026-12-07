@@ -85,10 +85,11 @@ test('customer bookings reach the station queue and admin audit log without a ma
     const orgPage = await signInAs(site.orgAdmin, 'Organisation Admin');
     const stationPage = await signInAs(site.stationManager, 'Station Manager');
 
-    // Admin: the audit log is the role's default screen and polls its first page.
-    const auditCard = adminPage.locator('section.card').filter({
-      has: adminPage.getByRole('heading', { name: 'Audit log', exact: true }),
+    // Admin: the audit log is a view inside the dashboard's Ledger panel.
+    const auditCard = adminPage.locator('section.dash-panel').filter({
+      has: adminPage.getByRole('tab', { name: 'Audit log', exact: true }),
     });
+    await adminPage.getByRole('tab', { name: 'Audit log', exact: true }).click();
     await expect(auditCard).toBeVisible();
     await expect(auditCard.getByText(/Checks for updates every 30 seconds/)).toBeVisible();
 
@@ -100,9 +101,10 @@ test('customer bookings reach the station queue and admin audit log without a ma
     await expect(stationPage.getByRole('heading', { name: 'Station queue' })).toBeVisible();
     await expect(stationPage.getByText(/Checks for updates every 30 seconds/)).toBeVisible();
 
-    // Remount the admin audit screen so its 30-second window starts at booking time.
+    // Remount the dashboard so its 30-second window starts at booking time.
     await adminPage.getByRole('tab', { name: 'Controls' }).click();
     await adminPage.getByRole('tab', { name: 'Reports' }).click();
+    await adminPage.getByRole('tab', { name: 'Audit log', exact: true }).click();
     await expect(auditCard.getByText(/Loading audit events/)).toHaveCount(0, { timeout: 20_000 });
     const auditBaseline = await auditCard.getByText('ticket.booked', { exact: true }).count();
 
@@ -125,6 +127,7 @@ test('customer bookings reach the station queue and admin audit log without a ma
     await stationPage.getByRole('tab', { name: 'Station day' }).click();
     await adminPage.getByRole('tab', { name: 'Controls' }).click();
     await adminPage.getByRole('tab', { name: 'Reports' }).click();
+    await adminPage.getByRole('tab', { name: 'Audit log', exact: true }).click();
     await expect(auditCard.getByText(/Loading audit events/)).toHaveCount(0, { timeout: 20_000 });
     const secondBaseline = await auditCard.getByText('ticket.booked', { exact: true }).count();
 
