@@ -224,8 +224,9 @@ export function logout(db, req, res) {
 export async function mfaSetup(db, req) {
   const u = req.user;
   if (u.totp_enabled) throw bad('Two-factor authentication is already enabled');
-  const secret = newTotpSecret();
-  db.prepare('UPDATE users SET totp_secret_enc = ? WHERE id = ?').run(encField(config.fieldKey, secret), u.id);
+  // Reuse a pending secret so a reload of the setup screen never invalidates a QR the user already scanned.
+  const secret = u.totp_secret_enc ? decField(config.fieldKey, u.totp_secret_enc) : newTotpSecret();
+  if (!u.totp_secret_enc) db.prepare('UPDATE users SET totp_secret_enc = ? WHERE id = ?').run(encField(config.fieldKey, secret), u.id);
   const uri = totpUri(secret, u.email);
   return { secret, uri, qr: await QRCode.toDataURL(uri, { margin: 1, width: 220 }) };
 }
@@ -233,8 +234,11 @@ export async function mfaSetup(db, req) {
 function checkTotp(db, user, session, code, actor) {
   const secret = decField(config.fieldKey, user.totp_secret_enc);
   const step = totpVerify(secret, code);
-  if (step === null || step <= (user.totp_last_step || 0)) {
-    // wrong code, or the same code replayed
+  // A correct but already-used code is not a typo: say so and do not count it toward lockout.
+  if (step !== null && step <= (user.totp_last_step || 0)) {
+    throw new HttpError(409, 'That code was already used. Wait for your authenticator to show the next code.', { code: 'MFA_REPLAYED' });
+  }
+  if (step === null) {
     const fails = (session.mfa_fails || 0) + 1;
     db.prepare('UPDATE sessions SET mfa_fails = ? WHERE id = ?').run(fails, session.id);
     audit(db, actor, 'mfa.failed', 'user', user.id, { attempt: fails });

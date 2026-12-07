@@ -79,7 +79,9 @@ test('2FA is mandatory for Admin: no API access until a valid TOTP code is given
   // replay of the same code from a fresh sign-in (this ends c's session: one active session per user)
   const c2 = S.client();
   await c2.post('/auth/login', { email: S.DEMO.admin.email, password: S.DEMO.admin.password });
-  assert.equal((await c2.post('/auth/mfa/verify', { code: good })).status, 401, 'a used code is rejected');
+  const replay = await c2.post('/auth/mfa/verify', { code: good });
+  assert.equal(replay.status, 409, 'a used code is rejected');
+  assert.equal(replay.data.code, 'MFA_REPLAYED');
   // TOTP secret is encrypted at rest
   const enc = S.raw.prepare('SELECT totp_secret_enc FROM users WHERE email = ?').get(S.DEMO.admin.email).totp_secret_enc;
   assert.ok(enc && !enc.includes(secret));

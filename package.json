@@ -14,6 +14,7 @@
     "start": "node server/index.js",
     "seed": "node scripts/seed-demo.js",
     "create-admin": "node scripts/create-admin.js",
+    "reset-mfa": "node scripts/reset-mfa.js",
     "restore": "node scripts/restore.js",
     "test": "node --test --test-concurrency=1 test/*.test.js",
     "test:e2e": "playwright test"
