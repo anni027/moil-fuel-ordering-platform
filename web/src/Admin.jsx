@@ -79,7 +79,7 @@ function Overview() {
               </div>
             </div>
             <Table onRow={() => go('/customers')} cols={[
-              { h: 'Organisation', f: (c) => <div className="row gap-s"><span className="avatar" style={{ background: 'linear-gradient(150deg,#ff7a3c,#e0470f)' }}>{c.company.slice(0, 1)}</span><span><b>{c.company}</b><div className="muted" style={{ fontSize: 11.5 }}>{c.contact}</div></span></div> },
+              { h: 'Organisation', f: (c) => <div className="row gap-s"><span><b>{c.company}</b><div className="muted" style={{ fontSize: 11.5 }}>{c.contact}</div></span></div> },
               { h: 'Status', f: (c) => <Chip>{c.status}</Chip> },
               { h: 'Credit available', num: 1, f: (c) => <b style={{ color: c.finance.credit.zmk.available > 0 ? 'var(--green)' : 'var(--red)' }}>{num(c.finance.credit.zmk.available)}</b> },
               { h: 'Litres available', num: 1, f: (c) => num(c.finance.credit.litres.available) },
