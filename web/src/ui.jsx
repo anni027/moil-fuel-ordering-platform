@@ -127,11 +127,13 @@ export function downloadBlob(path, filename) {
 }
 
 export function Table({ cols, rows, onRow, empty }) {
-  if (!rows?.length) return <Empty>{empty}</Empty>;
+  const q = useSearch();
+  const shown = q ? (rows || []).filter((r) => matches(r, q)) : (rows || []);
+  if (!shown.length) return <Empty>{q ? `Nothing matches “${q}”.` : empty}</Empty>;
   return (
     <div className="tablewrap"><table>
       <thead><tr>{cols.map((c) => <th key={c.h} className={c.num ? 'num' : ''}>{c.h}</th>)}</tr></thead>
-      <tbody>{rows.map((r, i) => <tr key={r.id || r.key || i} className={onRow ? 'click' : ''} onClick={onRow ? () => onRow(r) : undefined}>{cols.map((c) => <td key={c.h} className={c.num ? 'num' : ''}>{c.f(r)}</td>)}</tr>)}</tbody>
+      <tbody>{shown.map((r, i) => <tr key={r.id || r.key || i} className={onRow ? 'click' : ''} onClick={onRow ? () => onRow(r) : undefined}>{cols.map((c) => <td key={c.h} className={c.num ? 'num' : ''}>{c.f(r)}</td>)}</tr>)}</tbody>
     </table></div>
   );
 }
@@ -149,3 +151,100 @@ export const Logo = ({ size = 34 }) => (
     <svg viewBox="0 0 32 32" width={size * 0.62} height={size * 0.62}><path d="M16 4c1 5.5 8 8.5 8 15a8 8 0 0 1-16 0c0-3.5 2.2-5.6 3.4-8 1.1 2.2 2.2 3.3 3.6 3.3-1.2-3.6-1.2-6.8 1-10.3z" fill="#fff" /></svg>
   </span>
 );
+
+/* ============================ icons ============================
+   One authored set: 24px grid, 1.7 stroke, round caps. Color is
+   inherited so a nav item, chip, or button can tint it. */
+const paths = {
+  grid: <><rect x="3" y="3" width="7.5" height="7.5" rx="1.6" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.6" /></>,
+  box: <><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z" /><path d="M3.5 7.5 12 12l8.5-4.5" /><path d="M12 12v9" /></>,
+  users: <><circle cx="9" cy="8" r="3.2" /><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6" /><path d="M16 5.2A3.2 3.2 0 0 1 16 11" /><path d="M17.5 14.3A6 6 0 0 1 21 20" /></>,
+  tank: <><rect x="4" y="6" width="16" height="13" rx="2.5" /><path d="M4 11h16" /><path d="M12 6V3.5" /><path d="M8 3.5h8" /></>,
+  drops: <><path d="M12 3.5c3 3.4 6 6.4 6 10a6 6 0 0 1-12 0c0-3.6 3-6.6 6-10z" /></>,
+  bars: <><path d="M4 20V10" /><path d="M10 20V4" /><path d="M16 20v-7" /><path d="M22 20v-4" /></>,
+  chart: <><path d="M4 4v16h16" /><path d="M7 15l4-4 3 3 5-6" /></>,
+  book: <><path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H20v17H7.5A2.5 2.5 0 0 0 5 21.5z" /><path d="M5 19.5A2.5 2.5 0 0 1 7.5 17H20" /></>,
+  bell: <><path d="M18 8a6 6 0 0 0-12 0c0 6-2.5 7.5-2.5 7.5h17S18 14 18 8z" /><path d="M10.2 19a2 2 0 0 0 3.6 0" /></>,
+  shield: <><path d="M12 3 5 5.5v5.5c0 4.3 3 8 7 9.5 4-1.5 7-5.2 7-9.5V5.5z" /><path d="M9.2 12l2 2 3.6-4" /></>,
+  list: <><path d="M8 6h12" /><path d="M8 12h12" /><path d="M8 18h12" /><path d="M4 6h.01" /><path d="M4 12h.01" /><path d="M4 18h.01" /></>,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="m20 20-3.6-3.6" /></>,
+  plus: <><path d="M12 5v14" /><path d="M5 12h14" /></>,
+  truck: <><path d="M3 6.5h10v9H3z" /><path d="M13 9.5h4l3 3v3h-7z" /><circle cx="7" cy="17.5" r="1.7" /><circle cx="17" cy="17.5" r="1.7" /></>,
+  wallet: <><rect x="3" y="6" width="18" height="13" rx="2.5" /><path d="M3 10h18" /><circle cx="16.5" cy="14.5" r="1.1" /></>,
+  gauge: <><path d="M4 19a9 9 0 1 1 16 0" /><path d="M12 19l4.5-6" /><circle cx="12" cy="19" r="1.4" /></>,
+  pin: <><path d="M12 21s6.5-6 6.5-11a6.5 6.5 0 1 0-13 0C5.5 15 12 21 12 21z" /><circle cx="12" cy="10" r="2.3" /></>,
+  clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
+  check: <><path d="M4.5 12.5 10 18 20 6.5" /></>,
+  download: <><path d="M12 3.5v11" /><path d="m7.5 10 4.5 4.5L16.5 10" /><path d="M4.5 20h15" /></>,
+  logout: <><path d="M14 3.5h4.5A1.5 1.5 0 0 1 20 5v14a1.5 1.5 0 0 1-1.5 1.5H14" /><path d="M10 8l-4 4 4 4" /><path d="M6 12h10" /></>,
+};
+export const Icon = ({ name, size = 17, stroke = 1.7, className = '' }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={stroke}
+    strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    {paths[name] || paths.grid}
+  </svg>
+);
+
+/* ============================ search ============================
+   The top-bar search writes a query here; any Table reads it and
+   filters its own rows, so the control is real on every list. */
+export const SearchCtx = React.createContext('');
+export const useSearch = () => React.useContext(SearchCtx);
+export const matches = (row, q) => !q || JSON.stringify(row).toLowerCase().includes(q.trim().toLowerCase());
+
+/* ============================ dashboard primitives ============================ */
+export const Delta = ({ value, suffix = '%', solid }) => {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return <span className="delta flat">-</span>;
+  const dir = n === 0 ? 'flat' : n > 0 ? 'up' : 'down';
+  const shown = Math.abs(n) < 10 ? n.toFixed(1) : n.toFixed(0);
+  return <span className={`delta ${dir} ${solid ? 'solid' : ''}`}>{dir === 'up' ? '▲' : dir === 'down' ? '▼' : ''} {n > 0 ? '+' : ''}{shown}{suffix}</span>;
+};
+
+export const KpiCell = ({ label, value, sub, delta, deltaSuffix, icon }) => (
+  <div className="kpi-cell">
+    <div className="l">{icon && <Icon name={icon} size={14} />}{label}</div>
+    <div className="v">{value}{sub && <small>{sub}</small>}</div>
+    {delta !== undefined && <div style={{ marginTop: 4 }}><Delta value={delta} suffix={deltaSuffix} /></div>}
+  </div>
+);
+export const KpiStrip = ({ children }) => <div className="kpi-strip mb">{children}</div>;
+
+export function Rail({ children }) { return <div className="rail">{children}</div>; }
+export function RailCard({ title, action, children, rows }) {
+  return (
+    <section className="rail-card">
+      <div className="rc-head"><b>{title}</b>{action}</div>
+      <div className="rc-body">{rows ? <div className="rail-rows">{rows.map(([k, v, tone]) => <div key={k} className="rail-row"><span className="k">{k}</span><span className="val" style={tone ? { color: `var(--${tone})` } : undefined}>{v}</span></div>)}</div> : children}</div>
+    </section>
+  );
+}
+
+export function Spark({ data, tone = '' }) {
+  const max = Math.max(1, ...data);
+  return <div className={`spark ${tone}`} role="img" aria-label="Trend bars">{data.map((v, i) => <i key={i} style={{ height: Math.max(6, (v / max) * 100) + '%' }} />)}</div>;
+}
+
+/* Two-series trend chart: flame area line + dashed blue comparison.
+   Draws from real monthly data; no sparkline costume. */
+export function Trend({ data, a = 'a', b = 'b', la = 'Series A', lb = 'Series B', formatAxis = (v) => num(v, 0) }) {
+  if (!data?.length) return <Empty>No trend data yet.</Empty>;
+  const W = 760, H = 220, pad = { t: 10, r: 8, b: 22, l: 42 };
+  const max = Math.max(1, ...data.map((d) => Math.max(d[a], d[b])));
+  const plotW = W - pad.l - pad.r, plotH = H - pad.t - pad.b;
+  const x = (i) => pad.l + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW);
+  const y = (v) => pad.t + plotH - (v / max) * plotH;
+  const line = (key) => data.map((d, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(d[key]).toFixed(1)}`).join(' ');
+  const area = `${line(a)} L${x(data.length - 1).toFixed(1)} ${y(0)} L${x(0).toFixed(1)} ${y(0)} Z`;
+  return (
+    <svg className="trend" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${la} versus ${lb}`}>
+      <defs><linearGradient id="gradA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#ff5a1f" stopOpacity=".28" /><stop offset="1" stopColor="#ff5a1f" stopOpacity="0" /></linearGradient></defs>
+      {[0, 0.25, 0.5, 0.75, 1].map((g) => <line key={g} className="gridline" x1={pad.l} x2={W - pad.r} y1={pad.t + g * plotH} y2={pad.t + g * plotH} />)}
+      {[1, 0.75, 0.5, 0.25, 0].map((g) => <text key={g} className="axis" x={pad.l - 8} y={pad.t + (1 - g) * plotH + 3} textAnchor="end">{formatAxis(max * g)}</text>)}
+      {data.map((d, i) => (i % Math.ceil(data.length / 8) === 0 || i === data.length - 1) && <text key={i} className="axis" x={x(i)} y={H - 5} textAnchor="middle">{d.label}</text>)}
+      <path className="area-a" d={area} />
+      <path className="series-b" d={line(b)} />
+      <path className="series-a" d={line(a)} />
+    </svg>
+  );
+}

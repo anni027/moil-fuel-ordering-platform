@@ -12,7 +12,7 @@ const DEMO = [
 function Box({ children, note }) {
   return (
     <div className="auth">
-      <div className="scene" aria-hidden="true"><div className="aurora" /><div className="grid-lines" /><div className="grain" /></div>
+      <div className="scene" aria-hidden="true"><div className="glow" /></div>
       <div className="box">
         <div className="brand"><Logo /><div><b>MOIL ENERGIES</b><small>Zambia | B2B Fuel Command</small></div></div>
         {note && <div className="alert info">{note}</div>}

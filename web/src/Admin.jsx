@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { api, post, put, patch } from './api.js';
-import { Bar, Card, Chip, Empty, Err, Field, Kpi, Loading, Modal, Table, Tabs, day, dt, go, litres, num, useAction, useConfirm, useLoad, useToast, zmk } from './ui.jsx';
+import { Bar, Card, Chip, Delta, Empty, Err, Field, Kpi, KpiCell, KpiStrip, Loading, Modal, Rail, RailCard, Spark, Table, Tabs, Trend, day, dt, go, litres, num, useAction, useConfirm, useLoad, useToast, zmk } from './ui.jsx';
 import { InvoiceView, ReceiptView } from './Docs.jsx';
 import { Ledger, TempPassword } from './Customer.jsx';
 import Security from './AdminSecurity.jsx';
@@ -30,59 +30,93 @@ export default function Admin({ user, path }) {
   return { nav, view, title };
 }
 
-// ---------- SVG charts (gradient fills, separable hues) ----------
-function Bars({ data, a, b, la, lb }) {
-  const max = Math.max(1, ...data.map((d) => Math.max(d[a], d[b])));
-  const W = 560, H = 170, bw = W / data.length;
-  return (
-    <svg viewBox={`0 0 ${W} ${H + 26}`} width="100%" role="img" aria-label={`${la} and ${lb} by month`}>
-      <defs>
-        <linearGradient id="gA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#ff7a3c" /><stop offset="1" stopColor="#e0470f" /></linearGradient>
-        <linearGradient id="gB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#4d82ff" /><stop offset="1" stopColor="#1c3f9e" /></linearGradient>
-      </defs>
-      {[0.25, 0.5, 0.75, 1].map((g) => <line key={g} x1="0" x2={W} y1={H - g * H} y2={H - g * H} stroke="#efeae0" strokeWidth="1" />)}
-      {data.map((d, i) => <g key={d.month}>
-        <rect x={i * bw + 6} y={H - (d[a] / max) * H} width={bw / 2 - 7} height={(d[a] / max) * H} fill="url(#gA)" rx="3"><title>{d.month} {la}: {zmk(d[a], 0)}</title></rect>
-        <rect x={i * bw + bw / 2} y={H - (d[b] / max) * H} width={bw / 2 - 7} height={(d[b] / max) * H} fill="url(#gB)" rx="3"><title>{d.month} {lb}: {zmk(d[b], 0)}</title></rect>
-        <text x={i * bw + bw / 2} y={H + 17} fontSize="10" textAnchor="middle" fill="#9a97a6" fontFamily="IBM Plex Mono, monospace">{d.month.slice(2)}</text></g>)}
-      <g fontSize="11" fill="#6c6a78"><rect x="0" y="0" width="11" height="11" rx="2" fill="url(#gA)" /><text x="16" y="9">{la}</text><rect x="96" y="0" width="11" height="11" rx="2" fill="url(#gB)" /><text x="112" y="9">{lb}</text></g>
-    </svg>
-  );
-}
-
 function Overview() {
   const { data, error, reload } = useLoad(() => api('/admin/overview'));
+  const [seg, setSeg] = useState('all');
   if (error) return <Err error={error} retry={reload} />; if (!data) return <Loading />;
   const k = data.accounting.kpis;
+  const series = data.accounting.series.map((s) => ({ ...s, label: s.month.slice(2) }));
+  const last = series.at(-1) || { revenue: 0, collected: 0 };
+  const prev = series.at(-2) || { revenue: 0, collected: 0 };
+  const revDelta = prev.revenue ? ((last.revenue - prev.revenue) / prev.revenue) * 100 : 0;
+  const colDelta = prev.collected ? ((last.collected - prev.collected) / prev.collected) * 100 : 0;
   const stations = [...data.stations].sort((x, y) => (y.diesel + y.petrol) - (x.diesel + x.petrol));
   const clients = [...(data.customers || [])].sort((x, y) => y.finance.credit.zmk.available - x.finance.credit.zmk.available);
+  const rows = clients.filter((c) => seg === 'all' ? true : seg === 'overdue' ? c.finance.overdue > 0 : c.finance.credit.zmk.available <= 0);
+  const tankLitres = stations.reduce((a, s) => a + s.diesel + s.petrol, 0);
+  const tankCap = stations.reduce((a, s) => a + s.dieselCap + s.petrolCap, 0);
   return (
     <>
-      {data.alerts.length > 0 && <div className="alert warn"><b>{data.alerts.length} open alert(s)</b>{data.alerts.slice(0, 3).map((a) => <div key={a.id}>{dt(a.ts)}: {a.message}</div>)}<a href="#/security">Review in Security & Backup</a></div>}
-      {k.pendingPayments.count > 0 && <div className="alert info"><b>{k.pendingPayments.count} payment(s) awaiting approval ({zmk(k.pendingPayments.amount, 0)})</b><a href="#/accounting">Open Payments Approval</a></div>}
-      <div className="grid g4 mb">
-        <Kpi label="Revenue this month (gross)" value={zmk(k.revenueMtdGross, 0)} sub={litres(k.litresMtd)} /><Kpi label="Receivables" value={zmk(k.receivables, 0)} sub={`${k.openCount} open invoices`} />
-        <Kpi label="Overdue" value={zmk(k.overdue, 0)} sub={`${k.overdueCount} invoices`} tone={k.overdue > 0 ? 'bad' : 'ok'} /><Kpi label="Open orders" value={data.orders.open} sub={`${data.orders.today} collecting today`} />
+      {data.alerts.length > 0 && <div className="alert warn"><b className="i">{data.alerts.length} open alert(s). </b>{data.alerts.slice(0, 2).map((a) => a.message).join(' ')} <a href="#/security">Review in Security &amp; Backup</a></div>}
+      {k.pendingPayments.count > 0 && <div className="alert info"><b className="i">{k.pendingPayments.count} payment(s) awaiting approval ({zmk(k.pendingPayments.amount, 0)}). </b><a href="#/accounting">Open Payments Approval</a></div>}
+
+      <KpiStrip>
+        <KpiCell icon="wallet" label="Revenue MTD" value={zmk(k.revenueMtdGross, 0)} delta={revDelta} />
+        <KpiCell icon="bars" label="Collected MTD" value={zmk(last.collected, 0)} delta={colDelta} />
+        <KpiCell icon="book" label="Receivables" value={zmk(k.receivables, 0)} sub={` ${k.openCount} open`} />
+        <KpiCell icon="clock" label="Overdue" value={zmk(k.overdue, 0)} sub={` ${k.overdueCount}`} />
+        <KpiCell icon="box" label="Open orders" value={data.orders.open} sub={` ${data.orders.today} today`} />
+        <KpiCell icon="drops" label="Litres sold MTD" value={num(k.litresMtd)} />
+      </KpiStrip>
+
+      <div className="with-rail">
+        <div className="grid" style={{ gap: 14 }}>
+          <Card>
+            <div className="head">
+              <h2>Revenue vs collected · 12 months</h2>
+              <div className="legend">
+                <span><i style={{ background: 'var(--flame)' }} />Revenue</span>
+                <span><i style={{ background: 'var(--blue)' }} />Collected</span>
+              </div>
+            </div>
+            <Trend data={series} a="revenue" b="collected" la="Revenue" lb="Collected" formatAxis={(v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : Math.round(v))} />
+          </Card>
+          <Card flush>
+            <div className="head">
+              <h2>Client credit &amp; payment demographics</h2>
+              <div className="seg">
+                {[['all', 'All clients'], ['overdue', 'Overdue'], ['risk', 'No credit']].map(([v, l]) => <button key={v} className={seg === v ? 'on' : ''} onClick={() => setSeg(v)}>{l}</button>)}
+              </div>
+            </div>
+            <Table onRow={() => go('/customers')} cols={[
+              { h: 'Organisation', f: (c) => <div className="row gap-s"><span className="avatar" style={{ background: 'linear-gradient(150deg,#ff7a3c,#e0470f)' }}>{c.company.slice(0, 1)}</span><span><b>{c.company}</b><div className="muted" style={{ fontSize: 11.5 }}>{c.contact}</div></span></div> },
+              { h: 'Status', f: (c) => <Chip>{c.status}</Chip> },
+              { h: 'Credit available', num: 1, f: (c) => <b style={{ color: c.finance.credit.zmk.available > 0 ? 'var(--green)' : 'var(--red)' }}>{num(c.finance.credit.zmk.available)}</b> },
+              { h: 'Litres available', num: 1, f: (c) => num(c.finance.credit.litres.available) },
+              { h: 'Paid to date', num: 1, f: (c) => zmk(c.finance.credit.zmk.approvedPayments, 0) },
+              { h: 'Outstanding', num: 1, f: (c) => zmk(c.finance.receivables, 0) },
+              { h: 'Overdue', num: 1, f: (c) => c.finance.overdue > 0 ? <b style={{ color: 'var(--red)' }}>{zmk(c.finance.overdue, 0)}</b> : <span className="muted">-</span> },
+            ]} rows={rows.map((c) => ({ ...c, id: c.id }))} empty="No clients in this view." />
+          </Card>
+        </div>
+
+        <Rail>
+          <RailCard title="Collected this month" action={<Delta value={colDelta} solid />}>
+            <div className="rc-big">{zmk(last.collected, 0)}</div>
+            <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>{litres(k.litresMtd)} of fuel released</div>
+            <div style={{ marginTop: 12 }}><Spark data={series.map((s) => s.collected)} tone="amber" /></div>
+            <div className="rail-rows" style={{ marginTop: 10 }}>
+              <div className="rail-row"><span className="k">Orders today</span><span className="val">{data.orders.today}</span></div>
+              <div className="rail-row"><span className="k">Open orders</span><span className="val">{data.orders.open}</span></div>
+              <div className="rail-row"><span className="k">Pending payments</span><span className="val">{zmk(k.pendingPayments.amount, 0)}</span></div>
+            </div>
+          </RailCard>
+
+          <RailCard title="Tank inventory" action={<span className="muted mono" style={{ fontSize: 11.5 }}>{Math.round((tankLitres / (tankCap || 1)) * 100)}%</span>}>
+            <Bar value={tankLitres} max={tankCap} tone={tankLitres / (tankCap || 1) < 0.15 ? 'bad' : ''} />
+            <div className="rail-rows" style={{ marginTop: 10 }}>
+              {stations.map((s) => <div key={s.code} className="rail-row"><span className="k">{s.name}</span><span className="val">{num(s.diesel + s.petrol)} L</span></div>)}
+            </div>
+          </RailCard>
+
+          <RailCard title="Top credit available">
+            <div className="rail-rows">
+              {clients.slice(0, 5).map((c) => <div key={c.id} className="rail-row"><span className="k">{c.company}</span><span className="val">{num(c.finance.credit.zmk.available)}</span></div>)}
+              {!clients.length && <div className="muted" style={{ padding: '6px 0' }}>No clients yet.</div>}
+            </div>
+          </RailCard>
+        </Rail>
       </div>
-      <div className="grid g2">
-        <Card title="Revenue vs collected (12 months)"><Bars data={data.accounting.series} a="revenue" b="collected" la="Revenue" lb="Collected" /></Card>
-        <Card title="Station fuel ranking (litres in tank)">
-          {stations.map((s) => { const total = s.diesel + s.petrol, cap = s.dieselCap + s.petrolCap; return (
-            <div key={s.code} className="mb"><div className="row between"><b>{s.name}</b><span className="mono muted">{num(total)} L</span></div><Bar value={total} max={cap} tone={total / cap < 0.15 ? 'bad' : ''} /></div>
-          ); })}
-        </Card>
-      </div>
-      <Card title="Client credit & payment demographics" className="mt" flush>
-        <Table onRow={(c) => go('/customers')} cols={[
-          { h: 'Organisation', f: (c) => <><b>{c.company}</b><div className="muted">{c.contact}</div></> },
-          { h: 'Status', f: (c) => <Chip>{c.status}</Chip> },
-          { h: 'Credit available (ZMK)', num: 1, f: (c) => <b style={{ color: c.finance.credit.zmk.available > 0 ? 'var(--green)' : 'var(--red)' }}>{num(c.finance.credit.zmk.available)}</b> },
-          { h: 'Litres available', num: 1, f: (c) => num(c.finance.credit.litres.available) },
-          { h: 'Paid to date', num: 1, f: (c) => zmk(c.finance.credit.zmk.approvedPayments, 0) },
-          { h: 'Outstanding', num: 1, f: (c) => zmk(c.finance.receivables, 0) },
-          { h: 'Overdue', num: 1, f: (c) => c.finance.overdue > 0 ? <b style={{ color: 'var(--red)' }}>{zmk(c.finance.overdue, 0)}</b> : '-' },
-        ]} rows={clients.map((c) => ({ ...c, id: c.id }))} empty="No customers yet." />
-      </Card>
     </>
   );
 }
@@ -237,7 +271,7 @@ function AcctOverview() {
         <Kpi label="Collected this month" value={zmk(k.collectedMtd, 0)} tone="ok" /><Kpi label="Pending approval" value={zmk(k.pendingPayments.amount, 0)} sub={`${k.pendingPayments.count} payment(s)`} tone={k.pendingPayments.count ? 'warn' : ''} /><Kpi label="Unapplied customer credit" value={zmk(k.customerCredit, 0)} /><Kpi label="VAT YTD" value={zmk(k.vatYtd, 0)} />
       </div>
       <div className="grid g2">
-        <Card title="Revenue vs collected"><Bars data={data.series} a="revenue" b="collected" la="Revenue" lb="Collected" /></Card>
+        <Card title="Revenue vs collected · 12 months"><Trend data={data.series.map((s) => ({ ...s, label: s.month.slice(2) }))} a="revenue" b="collected" la="Revenue" lb="Collected" formatAxis={(v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : Math.round(v))} /></Card>
         <Card title="Receivables aging">{data.aging.map((a) => <div key={a.bucket} className="mb"><div className="row between"><span>{a.bucket === 'Current' ? 'Current (not yet due)' : a.bucket + ' days overdue'}</span><b>{zmk(a.amount, 0)} <span className="muted">({a.count})</span></b></div><div className={`bar ${a.bucket !== 'Current' && a.amount ? 'bad' : ''}`}><i style={{ width: (a.amount / maxA) * 100 + '%' }} /></div></div>)}</Card>
       </div>
       <div className="grid g2 mt">

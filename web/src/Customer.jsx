@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api, post, put, del } from './api.js';
 import { ProofPanel } from './Capture.jsx';
 import { useLiveReload } from './live.js';
-import { Bar, Card, Chip, Empty, Err, Field, Kpi, Loading, Modal, Table, downloadBlob, day, dt, go, litres, num, todayStr, useAction, useConfirm, useLoad, useToast, zmk } from './ui.jsx';
+import { Bar, Card, Chip, Delta, Empty, Err, Field, Kpi, KpiCell, KpiStrip, Loading, Modal, Rail, RailCard, Spark, Table, downloadBlob, day, dt, go, litres, num, todayStr, useAction, useConfirm, useLoad, useToast, zmk } from './ui.jsx';
 import { InvoiceView, ReceiptView } from './Docs.jsx';
 
 export default function Customer({ user, path }) {
@@ -54,23 +54,62 @@ function Dashboard({ user }) {
   if (error) return <Err error={error} retry={reload} />;
   if (!data) return <Loading />;
   const f = data.finance;
+  const zmkAvail = f.credit.zmk.available, litAvail = f.credit.litres.available;
+  const blind = zmkAvail <= 0 || litAvail <= 0;
+  const usedPct = f.credit.zmk.limit ? Math.round((f.credit.zmk.used / (f.credit.zmk.limit + f.credit.zmk.approvedPayments || 1)) * 100) : 0;
   return (
     <>
-      <div className="grid g4 mb">
-        <Kpi label="Available credit" value={zmk(f.credit.zmk.available, 0)} sub={litres(f.credit.litres.available) + ' available'} tone={f.credit.zmk.available <= 0 || f.credit.litres.available <= 0 ? 'bad' : 'ok'} />
-        <Kpi label="Open orders" value={data.counts.open} sub={`${data.counts.collected} collected`} />
-        <Kpi label="Outstanding invoices" value={zmk(f.receivables, 0)} sub={f.overdue > 0 ? `${zmk(f.overdue, 0)} overdue` : 'Nothing overdue'} tone={f.overdue > 0 ? 'bad' : ''} />
-        <Kpi label="Payments pending approval" value={zmk(f.credit.pendingPayments.amount, 0)} sub="Not counted as credit until approved" tone={f.credit.pendingPayments.count ? 'warn' : ''} />
-      </div>
-      <Card title="Credit position" actions={<><a className="btn sm ghost" href="#/payments/new">Upload Payment</a>{<a className="btn sm" href="#/orders/new">New Order</a>}</>}>
-        <CreditGauges position={f.credit} />
-        <p className="muted mt-s" style={{ fontSize: 12 }}>Orders are blocked when either ZMK or litres is short. Only payments approved by MOIL Admin add to your credit.</p>
-      </Card>
-      <div className="grid g2 mt">
-        <Card title="Your bulk rates">
-          <Table cols={[{ h: 'Product', f: (r) => r.product }, { h: 'Pump', num: 1, f: (r) => zmk(r.pumpRate) }, { h: 'Your bulk rate', num: 1, f: (r) => <b>{zmk(r.bulkRate)}</b> }, { h: '', f: (r) => r.negotiated && <Chip tone="info">Negotiated</Chip> }]} rows={data.rates.map((r) => ({ ...r, id: r.product }))} />
-        </Card>
-        <Card title="Account"><dl className="kv"><dt>Company</dt><dd>{data.customer.company}</dd><dt>Station</dt><dd>{data.customer.stationName}</dd><dt>Location</dt><dd>{data.customer.location}</dd><dt>Products</dt><dd>{data.customer.products}</dd><dt>Payment terms</dt><dd>{data.customer.paymentTermsDays} days</dd></dl></Card>
+      <KpiStrip>
+        <KpiCell icon="wallet" label="Credit available (ZMK)" value={num(zmkAvail)} sub={blind ? ' ' : ''} />
+        <KpiCell icon="drops" label="Credit available (litres)" value={num(litAvail)} />
+        <KpiCell icon="box" label="Open orders" value={data.counts.open} sub={` ${data.counts.collected} collected`} />
+        <KpiCell icon="book" label="Outstanding invoices" value={zmk(f.receivables, 0)} sub={f.overdue > 0 ? ` ${zmk(f.overdue, 0)} overdue` : ''} />
+        <KpiCell icon="clock" label="Payments pending" value={zmk(f.credit.pendingPayments.amount, 0)} sub={` ${f.credit.pendingPayments.count} awaiting`} />
+      </KpiStrip>
+
+      <div className="with-rail">
+        <div className="grid" style={{ gap: 14 }}>
+          <Card>
+            <div className="head">
+              <h2>Credit position</h2>
+              <div className="row gap-s"><a className="btn sm ghost" href="#/payments/new">Upload payment</a><a className="btn sm primary" href="#/orders/new">New order</a></div>
+            </div>
+            {blind && <div className="alert bad"><b className="i">Ordering blocked. </b>{[zmkAvail <= 0 && 'ZMK credit', litAvail <= 0 && 'litre credit'].filter(Boolean).join(' and ')} is exhausted until an approved payment tops it up.</div>}
+            <CreditGauges position={f.credit} />
+            <p className="muted mt-s" style={{ fontSize: 11.5 }}>Orders are blocked when either ZMK or litres is short. Only payments approved by MOIL Admin add to your credit — pending payments do not count.</p>
+          </Card>
+          <Card flush>
+            <div className="head"><h2>Your rates</h2><span className="panel-sub">Zambian Kwacha per litre</span></div>
+            <Table cols={[
+              { h: 'Product', f: (r) => <b>{r.product}</b> },
+              { h: 'Pump', num: 1, f: (r) => zmk(r.pumpRate) },
+              { h: 'Your bulk rate', num: 1, f: (r) => <b>{zmk(r.bulkRate)}</b> },
+              { h: 'Terms', f: (r) => r.negotiated ? <Chip tone="info">Negotiated</Chip> : <span className="muted">Standard</span> },
+            ]} rows={data.rates.map((r) => ({ ...r, id: r.product }))} />
+          </Card>
+        </div>
+
+        <Rail>
+          <RailCard title="Credit used" action={<span className="muted mono" style={{ fontSize: 11.5 }}>{usedPct}%</span>}>
+            <div className="rc-big">{num(f.credit.zmk.used)}</div>
+            <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>of {num(f.credit.zmk.limit)} limit{f.credit.zmk.approvedPayments ? ` + ${num(f.credit.zmk.approvedPayments)} top-ups` : ''}</div>
+            <div style={{ marginTop: 12 }}><Spark data={[f.credit.zmk.used, f.credit.zmk.reserved, f.credit.zmk.available]} tone={blind ? 'amber' : 'green'} /></div>
+            <div className="rail-rows" style={{ marginTop: 10 }}>
+              <div className="rail-row"><span className="k">Collected</span><span className="val">{num(f.credit.zmk.collected)}</span></div>
+              <div className="rail-row"><span className="k">Open orders</span><span className="val">{num(f.credit.zmk.reserved)}</span></div>
+              <div className="rail-row"><span className="k">Available</span><span className="val" style={{ color: zmkAvail > 0 ? 'var(--green)' : 'var(--red)' }}>{num(zmkAvail)}</span></div>
+            </div>
+          </RailCard>
+          <RailCard title="Account">
+            <div className="rail-rows">
+              <div className="rail-row"><span className="k">Company</span><span className="val">{data.customer.company}</span></div>
+              <div className="rail-row"><span className="k">Station</span><span className="val">{data.customer.stationName}</span></div>
+              <div className="rail-row"><span className="k">Location</span><span className="val">{data.customer.location}</span></div>
+              <div className="rail-row"><span className="k">Products</span><span className="val">{data.customer.products}</span></div>
+              <div className="rail-row"><span className="k">Payment terms</span><span className="val">{data.customer.paymentTermsDays} days</span></div>
+            </div>
+          </RailCard>
+        </Rail>
       </div>
     </>
   );

@@ -3,7 +3,7 @@ import { api, post } from './api.js';
 import { PhotoCapture, ProofPanel, SignaturePad } from './Capture.jsx';
 import { useLiveReload } from './live.js';
 import Dips, { DipStatus } from './Dips.jsx';
-import { Bar, Card, Chip, Err, Field, Gauge, Kpi, Loading, Table, day, dt, litres, num, todayStr, useAction, useLoad, zmk } from './ui.jsx';
+import { Bar, Card, Chip, Delta, Err, Field, Gauge, KpiCell, KpiStrip, Loading, Rail, RailCard, Spark, Table, day, dt, litres, num, todayStr, useAction, useLoad, zmk } from './ui.jsx';
 
 export default function Station({ user, path }) {
   const can = (p) => user.perms.includes(p);
@@ -70,12 +70,48 @@ function Dashboard({ user }) {
   if (!st.data || !ord.data) return <Loading />;
   const s = st.data[0];
   const today = todayStr();
+  const dueToday = ord.data.filter((o) => o.collectionDate === today).length;
+  const expected = ord.data.reduce((a, o) => a + o.qty, 0);
   return (
     <>
-      <div className="grid g3 mb"><Kpi label="Open orders" value={ord.data.length} sub="Awaiting collection" /><Kpi label="Due today" value={ord.data.filter((o) => o.collectionDate === today).length} /><Kpi label="Litres expected" value={litres(ord.data.reduce((a, o) => a + o.qty, 0))} /></div>
-      {dp.data && <DipStatus d={dp.data} />}
-      {s && <StockCards s={s} />}
-      <Card title="Next collections" className="mt" actions={user.perms.includes('collection.verify') && <a className="btn" href="#/verify">Verify a collection</a>} flush><OrdersTable rows={ord.data.slice(0, 8)} /></Card>
+      <KpiStrip>
+        <KpiCell icon="box" label="Open orders" value={ord.data.length} sub=" awaiting" />
+        <KpiCell icon="clock" label="Due today" value={dueToday} />
+        <KpiCell icon="drops" label="Litres expected" value={num(expected)} />
+        <KpiCell icon="tank" label="Diesel in tank" value={s ? `${Math.round((s.diesel / (s.dieselCap || 1)) * 100)}%` : '-'} sub={s ? ` ${num(s.diesel)} L` : ''} />
+        <KpiCell icon="tank" label="Petrol in tank" value={s ? `${Math.round((s.petrol / (s.petrolCap || 1)) * 100)}%` : '-'} sub={s ? ` ${num(s.petrol)} L` : ''} />
+      </KpiStrip>
+
+      <div className="with-rail">
+        <div className="grid" style={{ gap: 14 }}>
+          {dp.data && <DipStatus d={dp.data} />}
+          {s && <StockCards s={s} />}
+          <Card flush>
+            <div className="head"><h2>Next collections</h2>{user.perms.includes('collection.verify') && <a className="btn sm primary" href="#/verify">Verify a collection</a>}</div>
+            <OrdersTable rows={ord.data.slice(0, 8)} />
+          </Card>
+        </div>
+
+        <Rail>
+          <RailCard title="Tank levels" action={<span className="muted mono" style={{ fontSize: 11.5 }}>{s ? `${Math.round(((s.diesel + s.petrol) / ((s.dieselCap + s.petrolCap) || 1)) * 100)}%` : '-'}</span>}>
+            {s && <>
+              <div className="row between" style={{ marginBottom: 4 }}><span className="muted" style={{ fontSize: 11.5 }}>Diesel</span><span className="mono" style={{ fontSize: 11.5 }}>{num(s.diesel)} / {num(s.dieselCap)} L</span></div>
+              <Bar value={s.diesel} max={s.dieselCap} tone={s.diesel / (s.dieselCap || 1) < 0.15 ? 'bad' : ''} />
+              <div className="row between" style={{ margin: '12px 0 4px' }}><span className="muted" style={{ fontSize: 11.5 }}>Petrol</span><span className="mono" style={{ fontSize: 11.5 }}>{num(s.petrol)} / {num(s.petrolCap)} L</span></div>
+              <Bar value={s.petrol} max={s.petrolCap} tone={s.petrol / (s.petrolCap || 1) < 0.15 ? 'bad' : ''} />
+              <div style={{ marginTop: 12 }}><Spark data={[s.diesel / (s.dieselCap || 1) * 100, s.petrol / (s.petrolCap || 1) * 100]} tone="amber" /></div>
+            </>}
+          </RailCard>
+          <RailCard title="Station">
+            <div className="rail-rows">
+              <div className="rail-row"><span className="k">Name</span><span className="val">{user.station?.name || 'Station'}</span></div>
+              <div className="rail-row"><span className="k">Code</span><span className="val">{user.stationCode}</span></div>
+              <div className="rail-row"><span className="k">Open orders</span><span className="val">{ord.data.length}</span></div>
+              <div className="rail-row"><span className="k">Due today</span><span className="val">{dueToday}</span></div>
+            </div>
+          </RailCard>
+        </Rail>
+      </div>
     </>
   );
 }
