@@ -1,9 +1,9 @@
 .staging .btn:not(.ghost) { background: #b83800; }
 .staging .btn:not(.ghost):hover { background: #9d3100; }
 .staging .btn:focus-visible, .staging summary:focus-visible { outline: 2px solid var(--navy); outline-offset: 3px; }
-.staging-header { background: var(--navy); color: #fff; padding: 12px 0; }
+.staging-header { background: var(--surface); color: var(--ink); padding: 12px 0; border-bottom: 1px solid var(--line); }
 .staging-header .staging-width { padding: 0 20px; }
-.staging-header .btn:focus-visible { outline-color: #fff; }
+.staging-header .btn:focus-visible { outline-color: var(--flame); }
 .staging-header .brand { padding: 0; }
 .staging-name { overflow-wrap: anywhere; }
 .staging-width { width: min(1120px, 100%); margin-inline: auto; }

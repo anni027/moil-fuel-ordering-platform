@@ -89,6 +89,32 @@ async function overviewData(db: PoolClient, days: number) {
   return { currency: 'USD', days, sales, organisations };
 }
 
+// Calendar-day buckets in station time (Africa/Lusaka) so the dashboard chart,
+// its axis labels and its period totals all describe the same days.
+async function seriesData(db: PoolClient, days: number) {
+  const { rows } = await db.query(`WITH bounds AS (
+      SELECT (date_trunc('day', statement_timestamp() AT TIME ZONE 'Africa/Lusaka')
+        - ($1::int - 1) * interval '1 day')::date AS first_day,
+        (date_trunc('day', statement_timestamp() AT TIME ZONE 'Africa/Lusaka'))::date AS last_day
+    ), calendar AS (
+      SELECT generate_series(b.first_day::timestamp, b.last_day::timestamp, interval '1 day')::date AS day
+      FROM bounds b
+    ), daily AS (
+      SELECT (f.posted_at AT TIME ZONE 'Africa/Lusaka')::date AS day, count(*)::int AS collections,
+        coalesce(sum(f.actual_ml), 0)::text AS "volumeMl",
+        coalesce(sum(f.gross_cents), 0)::text AS "grossCents"
+      FROM moil.fuel_collections f CROSS JOIN bounds b
+      WHERE f.posted_at >= b.first_day::timestamp AT TIME ZONE 'Africa/Lusaka'
+        AND f.posted_at < (b.last_day + 1)::timestamp AT TIME ZONE 'Africa/Lusaka'
+      GROUP BY 1
+    )
+    SELECT to_char(c.day, 'YYYY-MM-DD') AS day, coalesce(d.collections, 0)::int AS collections,
+      coalesce(d."volumeMl", '0') AS "volumeMl", coalesce(d."grossCents", '0') AS "grossCents"
+    FROM calendar c LEFT JOIN daily d USING (day)
+    ORDER BY c.day`, [days]);
+  return rows;
+}
+
 async function demographicsData(db: PoolClient) {
   const groupBy = async (dimension: 'sector' | 'province') => (await db.query(`WITH billed AS (
       SELECT org_id, sum(gross_cents) AS money, sum(actual_ml) AS volume FROM moil.fuel_collections GROUP BY org_id
@@ -200,6 +226,12 @@ export function registerOperatorReports(api: FastifyInstance, site: Site) {
     async (req) => asUser(site, req, async (db, actor) => {
       requireOperator(actor);
       return { data: await overviewData(db, daysParam(req.query.days)) };
+    }));
+
+  api.get<{ Querystring: { days?: string } }>('/admin/overview/series', { schema: { querystring: daysSchema } },
+    async (req) => asUser(site, req, async (db, actor) => {
+      requireOperator(actor);
+      return { data: await seriesData(db, daysParam(req.query.days)) };
     }));
 
   api.get<{ Querystring: Page }>('/admin/audit', { schema: { querystring: pageSchema } },

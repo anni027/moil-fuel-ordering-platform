@@ -85,8 +85,8 @@ export class Api {
     this.cookies = new Map();
   }
 
-  async call(path, { method = 'GET', body } = {}) {
-    const headers = { accept: 'application/json' };
+  async call(path, { method = 'GET', body, headers: extra } = {}) {
+    const headers = { accept: 'application/json', ...extra };
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (method !== 'GET' && method !== 'HEAD') {
       headers.origin = this.baseUrl;
