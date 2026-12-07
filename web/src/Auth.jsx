@@ -64,7 +64,10 @@ function Login({ onDone, notice }) {
           <div>
             <label className="f">Human check: type the letters you see</label>
             <div className="row gap-s" style={{ alignItems: 'center' }}>
-              {cap.image ? <img src={cap.image} alt="Verification letters" width="190" height="64" style={{ borderRadius: 8, border: '1px solid var(--line)' }} /> : <div className="muted">Loading...</div>}
+              {cap.image ? (
+                <img src={cap.image} alt="Verification letters" width="190" height="64" style={{ borderRadius: 8, border: '1px solid var(--line)' }}
+                  onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+              ) : <div className="muted">Loading captcha…</div>}
               <button type="button" className="btn ghost sm" onClick={loadCap} aria-label="Get a new picture">New picture</button>
             </div>
             <input value={answer} onChange={(e) => setAnswer(e.target.value.toUpperCase())} className="mono" style={{ marginTop: 8, letterSpacing: 4, textTransform: 'uppercase' }} maxLength={5} autoComplete="off" autoCapitalize="characters" spellCheck="false" required />
