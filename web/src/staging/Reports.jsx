@@ -57,7 +57,7 @@ function NavItem({ icon, label, active = false, onClick, children, chevron = fal
   );
 }
 
-export default function Reports({ onSessionExpired, actorName = '' }) {
+export default function Reports({ onSessionExpired, actorName = '', menu = [], onMenu = () => {} }) {
   const [days, setDays] = useState(30);
   const [tab, setTab] = useState('stations');
   const [hidden, setHidden] = useState(() => new Set());
@@ -117,6 +117,12 @@ export default function Reports({ onSessionExpired, actorName = '' }) {
   };
   const initials = (actorName || 'M O').split(/\s+/).filter(Boolean).slice(0, 2)
     .map((part) => part[0].toUpperCase()).join('');
+  // The portal's own menu becomes the rest of this sidebar, like the reference's
+  // SEO / Paid Ads / Settings items. "Reports" is this screen, so it is the pill.
+  const portalIcons = { credit: 'wallet', rates: 'gauge', payments: 'book', directory: 'users', controls: 'gear' };
+  const portalItems = menu.filter(([key]) => key !== 'reports');
+  const mainMenu = portalItems.filter(([key]) => key !== 'controls');
+  const bottomMenu = portalItems.filter(([key]) => key === 'controls');
 
   const rows = series.result?.data ?? [];
   const { current, previous } = windowSplit(rows, days);
@@ -214,28 +220,23 @@ export default function Reports({ onSessionExpired, actorName = '' }) {
             <div className="dash-side-brand">
               <Logo size={30} />
             </div>
-            <nav className="dash-nav" aria-label="Ledger views">
-              <NavItem icon="chart" label="Realtime overview" active={tab === 'stations'}
+            <nav className="dash-nav" aria-label="Workspace">
+              <NavItem icon="chart" label="Realtime overview" active
                 onClick={() => { setTab('stations'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
-              <NavItem icon="wallet" label="Organisation credit" active={tab === 'credit'}
-                onClick={() => goToTab('credit')} />
-              <NavItem icon="users" label="Client mix" active={tab === 'demographics'}
-                onClick={() => goToTab('demographics')} />
+              {mainMenu.map(([key, label]) => (
+                <NavItem key={key} icon={portalIcons[key] ?? 'grid'} label={label} onClick={() => onMenu(key)} />
+              ))}
               <NavItem icon="list" label="Data sources" chevron open={sourcesOpen}
                 onClick={() => setSourcesOpen((value) => !value)} />
               {sourcesOpen && (
                 <div className="dash-nav-group">
-                  <button type="button" className={`dash-nav-sub${tab === 'stations' ? ' on' : ''}`}
-                    onClick={() => goToTab('stations')}>Station performance</button>
-                  <button type="button" className={`dash-nav-sub${tab === 'deliveries' ? ' on' : ''}`}
-                    onClick={() => goToTab('deliveries')}>Notifications</button>
-                  <button type="button" className={`dash-nav-sub${tab === 'audit' ? ' on' : ''}`}
-                    onClick={() => goToTab('audit')}>Audit log</button>
+                  {tabs.map((entry) => (
+                    <button key={entry.id} type="button" className={`dash-nav-sub${tab === entry.id ? ' on' : ''}`}
+                      onClick={() => goToTab(entry.id)}>{entry.label}</button>
+                  ))}
                 </div>
               )}
-              <NavItem icon="book" label="Ledger"
-                onClick={() => ledgerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
-              <NavItem icon="download" label="Exports" chevron open={exportsOpen}
+              <NavItem icon="book" label="Reports" chevron open={exportsOpen}
                 onClick={() => setExportsOpen((value) => !value)} />
               {exportsOpen && (
                 <div className="dash-nav-group">
@@ -247,6 +248,11 @@ export default function Reports({ onSessionExpired, actorName = '' }) {
                   ))}
                 </div>
               )}
+              <div className="dash-nav-tail">
+                {bottomMenu.map(([key, label]) => (
+                  <NavItem key={key} icon={portalIcons[key] ?? 'grid'} label={label} onClick={() => onMenu(key)} />
+                ))}
+              </div>
             </nav>
             <div className="dash-side-foot">
               <span className="live"><span className="livedot on" />Live · {days}D window</span>
@@ -300,21 +306,19 @@ export default function Reports({ onSessionExpired, actorName = '' }) {
       {exportError && <Message>{exportError}</Message>}
       <DataState state={series} label="the daily series" />
 
-      <section className="dash-kpis" aria-label="Key figures">
-        {kpis.map((kpi) => (
-          <div key={kpi.key} className="dash-kpi">
-            <div className="label">{kpi.label}</div>
-            <div className="line">
-              <span className="value">{kpi.value}</span>
-              {kpi.delta !== undefined && <Delta value={kpi.delta} />}
-            </div>
-          </div>
-        ))}
-      </section>
-
       <div className="dash-grid">
-        <div className="dash-col">
-        <section className="dash-panel">
+        <section className="dash-kpis" aria-label="Key figures">
+          {kpis.map((kpi) => (
+            <div key={kpi.key} className="dash-kpi">
+              <div className="label">{kpi.label}</div>
+              <div className="line">
+                <span className="value">{kpi.value}</span>
+                {kpi.delta !== undefined && <Delta value={kpi.delta} />}
+              </div>
+            </div>
+          ))}
+        </section>
+        <section className="dash-panel dash-trend">
           <div className="dash-panel-head">
             <div>
               <h2>Sales trend</h2>
@@ -507,7 +511,6 @@ export default function Reports({ onSessionExpired, actorName = '' }) {
           <PageControls state={audit} />
         </>}
       </section>
-        </div>
 
         <aside className="dash-rail">
           <section className="dash-panel">

@@ -145,7 +145,8 @@ export default function Portal() {
         </div>
         {tabs.length > 0 && <Tabs tabs={tabs} value={active} onChange={setTab} />}
         <Message>{error}</Message>
-        {active === 'reports' && <Reports onSessionExpired={sessionExpired} actorName={actor.name} />}
+        {active === 'reports' && <Reports onSessionExpired={sessionExpired} actorName={actor.name}
+          menu={tabs} onMenu={setTab} />}
         {active === 'credit' && <Credit onSessionExpired={sessionExpired} />}
         {active === 'rates' && <Rates actor={actor} onSessionExpired={sessionExpired} />}
         {active === 'payments' && <Payments actor={actor} onSessionExpired={sessionExpired} />}
