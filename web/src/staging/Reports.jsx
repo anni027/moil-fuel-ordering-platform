@@ -1,9 +1,8 @@
-import React, { useRef, useState } from 'react';
-import { Chip, Icon, Logo, SearchCtx, dt } from '../ui.jsx';
+import React, { useEffect, useRef, useState } from 'react';
+import { Chip, Icon, dt } from '../ui.jsx';
 import { WORKSPACE_REFRESH_MS } from './auto-refresh.js';
 import { money } from './booking-values.js';
-import { Message } from './controls.jsx';
-import { bucketLabel, csvFilename } from './report-values.js';
+import { bucketLabel } from './report-values.js';
 import { AutoRefreshState, DataState, PageControls, usePagedData } from './workspace-controls.jsx';
 import { useData } from './workspace-data.js';
 import { AreaChart, ChartLegend, MiniBars, Ring, SERIES_COLORS } from './dashboard-charts.jsx';
@@ -14,13 +13,6 @@ import {
 import './dashboard.css';
 
 const litres = (ml) => `${Number(ml / 1000).toLocaleString('en-ZM')} L`;
-const reportNames = ['overview', 'demographics', 'ageing', 'station-performance'];
-const reportLabels = {
-  overview: 'Station volume (overview)',
-  demographics: 'Client demographics',
-  ageing: 'Collection ageing',
-  'station-performance': 'Station performance',
-};
 const tabs = [
   { id: 'stations', label: 'Station performance' },
   { id: 'credit', label: 'Organisation credit' },
@@ -40,33 +32,19 @@ function Delta({ value }) {
   return <span className={`delta ${direction}`}>{value > 0 ? '+' : ''}{shown}%</span>;
 }
 
-function NavItem({ icon, label, active = false, onClick, children, chevron = false, open = true }) {
-  return (
-    <button type="button" className={`dash-nav-item${active ? ' on' : ''}`} aria-current={active || undefined}
-      aria-expanded={chevron ? open : undefined} onClick={onClick}>
-      <Icon name={icon} size={16} />
-      <span>{label}</span>
-      {chevron && (
-        <span className={`dash-nav-chev${open ? '' : ' closed'}`}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"
-            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-        </span>
-      )}
-      {children}
-    </button>
-  );
-}
-
-export default function Reports({ onSessionExpired, actorName = '', menu = [], onMenu = () => {} }) {
+export default function Reports({ onSessionExpired, ledgerTab = 'stations', onLedgerTab = () => {}, ledgerFocus = 0 }) {
   const [days, setDays] = useState(30);
-  const [tab, setTab] = useState('stations');
   const [hidden, setHidden] = useState(() => new Set());
-  const [exporting, setExporting] = useState('');
-  const [exportError, setExportError] = useState('');
-  const [query, setQuery] = useState('');
-  const [sourcesOpen, setSourcesOpen] = useState(true);
-  const [exportsOpen, setExportsOpen] = useState(true);
   const ledgerRef = useRef(null);
+  const lastFocus = useRef(ledgerFocus);
+
+  // A sidebar shortcut asked for a ledger view: bring it into sight once, but
+  // never scroll on a plain mount (e.g. coming back from another section).
+  useEffect(() => {
+    if (ledgerFocus === lastFocus.current) return;
+    lastFocus.current = ledgerFocus;
+    ledgerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [ledgerFocus]);
 
   const series = useData(`/admin/overview/series?days=${days * 2}`, onSessionExpired);
   const overview = useData(`/admin/overview?days=${days}`, onSessionExpired);
@@ -77,30 +55,6 @@ export default function Reports({ onSessionExpired, actorName = '', menu = [], o
   const audit = usePagedData('/admin/audit', onSessionExpired, undefined,
     { autoRefreshMs: WORKSPACE_REFRESH_MS, firstPageOnly: true });
 
-  const download = async (report) => {
-    setExporting(report);
-    setExportError('');
-    try {
-      const response = await fetch(`/api/v1/admin/exports/${report}.csv?days=${days}`, {
-        credentials: 'same-origin', headers: { 'X-Requested-With': 'moil' }, cache: 'no-store',
-      });
-      if (!response.ok) throw new Error('The export could not be generated.');
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = csvFilename(report, days);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      setExportError(error.message);
-    } finally {
-      setExporting('');
-    }
-  };
-
   const refresh = () => {
     series.reload();
     overview.reload();
@@ -110,19 +64,6 @@ export default function Reports({ onSessionExpired, actorName = '', menu = [], o
     deliveries.reload();
     audit.reload();
   };
-
-  const goToTab = (id) => {
-    setTab(id);
-    ledgerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-  const initials = (actorName || 'M O').split(/\s+/).filter(Boolean).slice(0, 2)
-    .map((part) => part[0].toUpperCase()).join('');
-  // The portal's own menu becomes the rest of this sidebar, like the reference's
-  // SEO / Paid Ads / Settings items. "Reports" is this screen, so it is the pill.
-  const portalIcons = { credit: 'wallet', rates: 'gauge', payments: 'book', directory: 'users', controls: 'gear' };
-  const portalItems = menu.filter(([key]) => key !== 'reports');
-  const mainMenu = portalItems.filter(([key]) => key !== 'controls');
-  const bottomMenu = portalItems.filter(([key]) => key === 'controls');
 
   const rows = series.result?.data ?? [];
   const { current, previous } = windowSplit(rows, days);
@@ -148,7 +89,6 @@ export default function Reports({ onSessionExpired, actorName = '', menu = [], o
   const prevPosts = sumRows(previous, 'collections');
   const avgCollection = postsTotal > 0 ? grossTotal / postsTotal : 0;
   const prevAvg = prevPosts > 0 ? prevGross / prevPosts : 0;
-  const deliveryCount = deliveries.result?.data?.length ?? 0;
   const creditUsed = outstanding + available > 0 ? (outstanding / (outstanding + available)) * 100 : 0;
 
   const kpis = [
@@ -214,70 +154,6 @@ export default function Reports({ onSessionExpired, actorName = '', menu = [], o
 
   return (
     <div className="dash">
-      <SearchCtx.Provider value={query}>
-        <div className="dash-shell">
-          <aside className="dash-side" aria-label="Dashboard">
-            <div className="dash-side-brand">
-              <Logo size={30} />
-            </div>
-            <nav className="dash-nav" aria-label="Workspace">
-              <NavItem icon="chart" label="Realtime overview" active
-                onClick={() => { setTab('stations'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
-              {mainMenu.map(([key, label]) => (
-                <NavItem key={key} icon={portalIcons[key] ?? 'grid'} label={label} onClick={() => onMenu(key)} />
-              ))}
-              <NavItem icon="list" label="Data sources" chevron open={sourcesOpen}
-                onClick={() => setSourcesOpen((value) => !value)} />
-              {sourcesOpen && (
-                <div className="dash-nav-group">
-                  {tabs.map((entry) => (
-                    <button key={entry.id} type="button" className={`dash-nav-sub${tab === entry.id ? ' on' : ''}`}
-                      onClick={() => goToTab(entry.id)}>{entry.label}</button>
-                  ))}
-                </div>
-              )}
-              <NavItem icon="book" label="Reports" chevron open={exportsOpen}
-                onClick={() => setExportsOpen((value) => !value)} />
-              {exportsOpen && (
-                <div className="dash-nav-group">
-                  {reportNames.map((report) => (
-                    <button key={report} type="button" className="dash-nav-sub" disabled={Boolean(exporting)}
-                      onClick={() => download(report)}>
-                      {exporting === report ? 'Preparing…' : reportLabels[report]}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="dash-nav-tail">
-                {bottomMenu.map(([key, label]) => (
-                  <NavItem key={key} icon={portalIcons[key] ?? 'grid'} label={label} onClick={() => onMenu(key)} />
-                ))}
-              </div>
-            </nav>
-            <div className="dash-side-foot">
-              <span className="live"><span className="livedot on" />Live · {days}D window</span>
-              <button type="button" className="icon-btn" aria-label="Refresh dashboard" title="Refresh dashboard"
-                onClick={refresh} disabled={series.loading || overview.loading}>
-                <Icon name="refresh" size={15} />
-              </button>
-            </div>
-          </aside>
-
-          <div className="dash-main">
-            <div className="dash-topbar">
-              <div className="dash-search">
-                <Icon name="search" size={15} />
-                <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search the ledger…" aria-label="Search the ledger" />
-              </div>
-              <button type="button" className="dash-bell" aria-label="Notification deliveries"
-                title="Notification deliveries" onClick={() => goToTab('deliveries')}>
-                <Icon name="bell" size={17} />
-                {deliveryCount > 0 && <i>{deliveryCount}</i>}
-              </button>
-              <span className="dash-avatar" title={actorName || 'Signed in'} aria-hidden="true">{initials}</span>
-            </div>
-
       <div className="dash-note">
         <Icon name="shield" size={15} />
         <span><b>Staging only.</b> These figures cover synthetic staging activity and never include production data.</span>
@@ -303,7 +179,6 @@ export default function Reports({ onSessionExpired, actorName = '', menu = [], o
         </div>
       </header>
 
-      {exportError && <Message>{exportError}</Message>}
       <DataState state={series} label="the daily series" />
 
       <div className="dash-grid">
@@ -352,7 +227,7 @@ export default function Reports({ onSessionExpired, actorName = '', menu = [], o
         <div className="dash-tabs" role="tablist" aria-label="Ledger views">
           {tabs.map((entry) => (
             <button key={entry.id} type="button" role="tab" className="dash-tab"
-              aria-selected={tab === entry.id} onClick={() => setTab(entry.id)}>
+              aria-selected={ledgerTab === entry.id} onClick={() => onLedgerTab(entry.id)}>
               {entry.label}
             </button>
           ))}
@@ -360,16 +235,16 @@ export default function Reports({ onSessionExpired, actorName = '', menu = [], o
 
         <div className="dash-toolbar">
           <span className="muted">
-            {tab === 'stations' && `${performanceRows.length} station${performanceRows.length === 1 ? '' : 's'} · ${litres(performanceVolume)} posted`}
-            {tab === 'credit' && `${organisations.length} organisation${organisations.length === 1 ? '' : 's'} · ${money(outstanding)} outstanding`}
-            {tab === 'demographics' && `${bySector.length} sectors · ${byProvince.length} provinces`}
-            {tab === 'deliveries' && 'Worker delivery attempts'}
-            {tab === 'audit' && 'Operator actions, newest first'}
+            {ledgerTab === 'stations' && `${performanceRows.length} station${performanceRows.length === 1 ? '' : 's'} · ${litres(performanceVolume)} posted`}
+            {ledgerTab === 'credit' && `${organisations.length} organisation${organisations.length === 1 ? '' : 's'} · ${money(outstanding)} outstanding`}
+            {ledgerTab === 'demographics' && `${bySector.length} sectors · ${byProvince.length} provinces`}
+            {ledgerTab === 'deliveries' && 'Worker delivery attempts'}
+            {ledgerTab === 'audit' && 'Operator actions, newest first'}
           </span>
-          {tab === 'audit' && <AutoRefreshState state={audit} />}
+          {ledgerTab === 'audit' && <AutoRefreshState state={audit} />}
         </div>
 
-        {tab === 'stations' && <>
+        {ledgerTab === 'stations' && <>
           <DataState state={performance} label="station performance" />
           <DetailTable
             cols={[
@@ -395,7 +270,7 @@ export default function Reports({ onSessionExpired, actorName = '', menu = [], o
           />
         </>}
 
-        {tab === 'credit' && <>
+        {ledgerTab === 'credit' && <>
           <DataState state={overview} label="organisation credit" />
           <DetailTable
             cols={[
@@ -422,7 +297,7 @@ export default function Reports({ onSessionExpired, actorName = '', menu = [], o
           />
         </>}
 
-        {tab === 'demographics' && <>
+        {ledgerTab === 'demographics' && <>
           <DataState state={demographics} label="client demographics" />
           <h3 style={{ margin: '16px 0 0', fontSize: 13 }}>By sector</h3>
           <DetailTable
@@ -462,7 +337,7 @@ export default function Reports({ onSessionExpired, actorName = '', menu = [], o
           />
         </>}
 
-        {tab === 'deliveries' && <>
+        {ledgerTab === 'deliveries' && <>
           <DataState state={deliveries} label="notification deliveries" />
           <DetailTable
             cols={[
@@ -487,7 +362,7 @@ export default function Reports({ onSessionExpired, actorName = '', menu = [], o
           </p>
         </>}
 
-        {tab === 'audit' && <>
+        {ledgerTab === 'audit' && <>
           <DataState state={audit} label="audit events" />
           <DetailTable
             cols={[
@@ -603,11 +478,6 @@ export default function Reports({ onSessionExpired, actorName = '', menu = [], o
           </section>
         </aside>
       </div>
-
-
-          </div>
-        </div>
-      </SearchCtx.Provider>
     </div>
   );
 }

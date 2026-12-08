@@ -102,8 +102,8 @@ test('customer bookings reach the station queue and admin audit log without a ma
     await expect(stationPage.getByText(/Checks for updates every 30 seconds/)).toBeVisible();
 
     // Remount the dashboard so its 30-second window starts at booking time.
-    await adminPage.getByRole('tab', { name: 'Controls' }).click();
-    await adminPage.getByRole('tab', { name: 'Reports' }).click();
+    await adminPage.getByRole('button', { name: 'Controls', exact: true }).click();
+    await adminPage.getByRole('button', { name: 'Realtime overview', exact: true }).click();
     await adminPage.getByRole('tab', { name: 'Audit log', exact: true }).click();
     await expect(auditCard.getByText(/Loading audit events/)).toHaveCount(0, { timeout: 20_000 });
     const auditBaseline = await auditCard.getByText('ticket.booked', { exact: true }).count();
@@ -127,9 +127,9 @@ test('customer bookings reach the station queue and admin audit log without a ma
 
     // 2) A second booking proves the screens keep polling, not just one reload.
     await orgPage.getByRole('button', { name: /Done/ }).click();
-    await stationPage.getByRole('tab', { name: 'Station day' }).click();
-    await adminPage.getByRole('tab', { name: 'Controls' }).click();
-    await adminPage.getByRole('tab', { name: 'Reports' }).click();
+    await stationPage.getByRole('button', { name: 'Station day', exact: true }).click();
+    await adminPage.getByRole('button', { name: 'Controls', exact: true }).click();
+    await adminPage.getByRole('button', { name: 'Realtime overview', exact: true }).click();
     await adminPage.getByRole('tab', { name: 'Audit log', exact: true }).click();
     await expect(auditCard.getByText(/Loading audit events/)).toHaveCount(0, { timeout: 20_000 });
     const secondBaseline = await auditCard.getByText('ticket.booked', { exact: true }).count();

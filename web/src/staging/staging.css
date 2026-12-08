@@ -7,9 +7,82 @@
 .staging-header .brand { padding: 0; }
 .staging-name { overflow-wrap: anywhere; }
 .staging-width { width: min(1120px, 100%); margin-inline: auto; }
-/* On Reports the dashboard breaks out to a wider app window; widen the portal
-   header and tabs to match so the chrome does not sit in a narrower column. */
-.staging-wide .staging-width { width: min(1480px, calc(100vw - 28px)); }
+
+/* ============================ workspace shell ============================
+   One persistent sidebar holds every section for the role and the main
+   column swaps screens, mirroring the reference app window. */
+.app-workspace { padding-bottom: 40px; }
+.app-shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 18px; align-items: start;
+  width: min(1440px, calc(100vw - 28px)); margin-inline: auto; padding-top: 14px; }
+.app-side { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto;
+  background: var(--side); border: 1px solid var(--line); border-radius: var(--radius-l);
+  box-shadow: var(--shadow); padding: 16px 12px 12px; display: flex; flex-direction: column; }
+.app-brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 16px; }
+.app-brand b { display: block; font-size: 12.5px; letter-spacing: .02em; }
+.app-brand small { display: block; font-size: 10px; color: var(--muted-2); text-transform: uppercase;
+  letter-spacing: .08em; font-weight: 600; }
+.app-nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+.app-nav-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0;
+  border-radius: 9px; background: none; font: inherit; font-size: 12.5px; font-weight: 500; color: var(--ink-2);
+  cursor: pointer; text-align: left; transition: background .13s, color .13s; }
+.app-nav-item svg { color: var(--muted); flex: none; }
+.app-nav-item:hover { background: var(--surface-3); color: var(--ink); }
+.app-nav-item.on { background: #fff; color: var(--ink); font-weight: 600;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, .1), 0 0 0 1px var(--line); }
+.app-nav-item.on svg { color: var(--flame-d); }
+.app-nav-chev { margin-left: auto; display: inline-flex; transition: transform .16s ease; color: var(--muted-2); }
+.app-nav-chev.closed { transform: rotate(-90deg); }
+.app-nav-group { margin: 2px 0 4px 20px; border-left: 1px solid var(--line); padding-left: 10px;
+  display: flex; flex-direction: column; gap: 2px; }
+.app-nav-sub { border: 0; background: none; font: inherit; font-size: 12px; color: var(--muted);
+  padding: 6px 8px; border-radius: 7px; cursor: pointer; text-align: left; transition: background .13s, color .13s; }
+.app-nav-sub:hover { background: var(--surface-3); color: var(--ink); }
+.app-nav-sub.on { color: var(--ink); font-weight: 600; }
+.app-side-foot { margin-top: 12px; padding: 12px 6px 2px 8px; border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 9px; color: var(--muted); font-size: 11px; }
+.app-who b { display: block; color: var(--ink); font-size: 12.5px; margin-bottom: 3px; overflow-wrap: anywhere; }
+.app-who .chip { align-self: flex-start; }
+
+.app-main { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.app-topbar { display: flex; align-items: center; gap: 12px; }
+.app-search { position: relative; flex: 1; max-width: 560px; }
+.app-search svg { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--muted-2);
+  pointer-events: none; }
+.app-search input { width: 100%; padding: 8px 14px 8px 36px; border-radius: 999px; background: var(--surface);
+  border: 1px solid var(--line); }
+.app-top-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.app-bell-wrap { position: relative; }
+.app-bell { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface);
+  display: grid; place-items: center; cursor: pointer; color: var(--ink-2); transition: background .13s, color .13s; }
+.app-bell:hover { background: var(--surface-3); color: var(--ink); }
+.app-pop { position: absolute; right: 0; top: 44px; width: min(320px, 86vw); background: #fff; border: 1px solid var(--line);
+  border-radius: 12px; box-shadow: var(--shadow-lift); z-index: 40; padding: 8px; }
+.app-pop-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px 10px;
+  border-bottom: 1px solid var(--line-2); margin-bottom: 4px; }
+.app-pop-head b { font-size: 12.5px; }
+.app-pop-head span { font-size: 10.5px; color: var(--muted-2); text-transform: uppercase; letter-spacing: .07em; font-weight: 600; }
+.app-pop-empty { margin: 8px; font-size: 12px; color: var(--muted); }
+.app-pop-row { display: flex; justify-content: space-between; gap: 10px; padding: 7px 8px; font-size: 11.5px; }
+.app-pop-row .mono { font-size: 11px; color: var(--ink-2); }
+.app-pop-row small { color: var(--muted-2); white-space: nowrap; }
+.app-pop-more { width: 100%; border: 0; background: var(--surface-2); border-radius: 7px; padding: 7px; font: inherit;
+  font-size: 11.5px; font-weight: 600; color: var(--ink-2); cursor: pointer; margin-top: 4px; }
+.app-pop-more:hover { background: var(--surface-3); color: var(--ink); }
+.app-avatar { width: 36px; height: 36px; flex: none; border-radius: 50%; background: var(--flame-l); color: var(--flame-d);
+  border: 1px solid #ffd9c6; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.app-content { min-width: 0; }
+@media (max-width: 900px) {
+  .app-shell { grid-template-columns: minmax(0, 1fr); }
+  .app-side { position: static; max-height: none; }
+  .app-nav { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .app-nav-item { width: auto; }
+  .app-nav-group { flex-basis: 100%; margin-left: 12px; }
+  .app-side-foot { flex-direction: row; align-items: center; justify-content: space-between; }
+}
+@media (max-width: 640px) {
+  .app-search { max-width: none; }
+  .app-topbar { flex-wrap: wrap; }
+}
 .staging-logo { width: 34px; height: 34px; }
 .staging-code { font-size: 1.125rem; letter-spacing: 0.2em; }
 .staging-qr { display: block; max-width: 100%; height: auto; margin-inline: auto; }

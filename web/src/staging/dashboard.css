@@ -5,58 +5,9 @@
    Every rule is scoped to .dash so the rest of the portal is untouched.
    ============================================================ */
 
-/* The portal column is capped at 1120px; the dashboard breaks out to the width
-   of the reference app window (centred on the viewport) so the sidebar, chart
-   and rail can sit side by side like the mock. */
-.dash { width: min(1480px, calc(100vw - 28px)); margin-left: 50%; transform: translateX(-50%); min-width: 0; }
-
-/* ---- app shell: sidebar + main column ---- */
-.dash-shell { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 18px; align-items: start; }
-.dash-side { position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow: auto;
-  background: var(--side); border: 1px solid var(--line); border-radius: var(--radius-l);
-  box-shadow: var(--shadow); padding: 16px 12px 12px; display: flex; flex-direction: column; }
-.dash-side-brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 16px; }
-.dash-side-brand b { display: block; font-size: 12.5px; letter-spacing: .01em; }
-.dash-side-brand small { display: block; font-size: 10px; color: var(--muted-2); text-transform: uppercase;
-  letter-spacing: .08em; font-weight: 600; }
-.dash-nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
-.dash-nav-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0;
-  border-radius: 9px; background: none; font: inherit; font-size: 12.5px; font-weight: 500; color: var(--ink-2);
-  cursor: pointer; text-align: left; transition: background .13s, color .13s; }
-.dash-nav-item svg { color: var(--muted); flex: none; }
-.dash-nav-item:hover { background: var(--surface-3); color: var(--ink); }
-.dash-nav-item.on { background: #fff; color: var(--ink); font-weight: 600;
-  box-shadow: 0 1px 3px rgba(16, 24, 40, .1), 0 0 0 1px var(--line); }
-.dash-nav-item.on svg { color: var(--flame-d); }
-.dash-nav-chev { margin-left: auto; display: inline-flex; transition: transform .16s ease; color: var(--muted-2); }
-.dash-nav-chev.closed { transform: rotate(-90deg); }
-.dash-nav-group { margin: 2px 0 4px 20px; border-left: 1px solid var(--line); padding-left: 10px;
-  display: flex; flex-direction: column; gap: 2px; }
-.dash-nav-sub { border: 0; background: none; font: inherit; font-size: 12px; color: var(--muted);
-  padding: 6px 8px; border-radius: 7px; cursor: pointer; text-align: left; transition: background .13s, color .13s; }
-.dash-nav-sub:hover { background: var(--surface-3); color: var(--ink); }
-.dash-nav-sub.on { color: var(--ink); font-weight: 600; }
-.dash-nav-tail { margin-top: auto; padding-top: 10px; display: flex; flex-direction: column; gap: 2px; }
-.dash-side-foot { margin-top: 12px; padding: 12px 6px 2px 8px; border-top: 1px solid var(--line);
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 11px; }
-.dash-side-foot .live { display: inline-flex; align-items: center; gap: 6px; }
-
-.dash-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.dash-topbar { display: flex; align-items: center; gap: 12px; }
-.dash-search { position: relative; flex: 1; max-width: 520px; }
-.dash-search svg { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--muted-2);
-  pointer-events: none; }
-.dash-search input { width: 100%; padding: 8px 14px 8px 36px; border-radius: 999px; background: var(--surface);
-  border: 1px solid var(--line); }
-.dash-bell { position: relative; width: 36px; height: 36px; flex: none; border-radius: 50%; border: 1px solid var(--line);
-  background: var(--surface); display: grid; place-items: center; cursor: pointer; color: var(--ink-2);
-  transition: background .13s, color .13s; }
-.dash-bell:hover { background: var(--surface-3); color: var(--ink); }
-.dash-bell i { position: absolute; top: -3px; right: -3px; background: var(--flame); color: #fff; border-radius: 99px;
-  font-size: 9px; font-style: normal; font-weight: 700; min-width: 16px; height: 16px; display: grid; place-items: center;
-  padding: 0 4px; }
-.dash-avatar { width: 36px; height: 36px; flex: none; border-radius: 50%; background: var(--flame-l); color: var(--flame-d);
-  border: 1px solid #ffd9c6; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+/* The workspace shell (sidebar + topbar) lives in staging.css; the dashboard
+   itself is just the content column. */
+.dash { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
 /* ---- page header ---- */
 .dash-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
@@ -265,15 +216,6 @@
   .dash-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "kpis" "trend" "rail" "ledger"; }
   .dash-rail { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start;
     position: static; }
-}
-@media (max-width: 900px) {
-  .dash-shell { grid-template-columns: minmax(0, 1fr); }
-  .dash-side { position: static; height: auto; max-height: none; }
-  .dash-nav { flex-direction: row; flex-wrap: wrap; align-items: center; }
-  .dash-nav-item { width: auto; }
-  .dash-nav-group { flex-basis: 100%; margin-left: 12px; }
-  .dash-nav-tail { flex-direction: row; margin-top: 0; padding-top: 0; }
-  .dash-side-foot { margin-top: 12px; }
 }
 @media (max-width: 640px) {
   .dash-title { font-size: 21px; }
