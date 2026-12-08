@@ -110,6 +110,9 @@ test('customer bookings reach the station queue and admin audit log without a ma
 
     // 1) Customer books in the browser, with no reload on the other two screens.
     const first = await bookTicket(orgPage, site.station, 500, 'E2E-1001');
+    // The dashboard only keeps polling for 60s after the last real interaction, so an
+    // attentive watcher (a harmless wheel) keeps the window open while the poll budget runs.
+    await adminPage.mouse.wheel(0, 1);
 
     await expect(stationPage.getByText(first.ticketNo, { exact: true })).toBeVisible({ timeout: REFRESH_BUDGET_MS });
     const stationLatencyMs = Date.now() - first.createdAt;
@@ -133,6 +136,7 @@ test('customer bookings reach the station queue and admin audit log without a ma
 
     const second = await bookTicket(orgPage, site.station, 250, 'E2E-1002');
     expect(second.ticketNo).not.toBe(first.ticketNo);
+    await adminPage.mouse.wheel(0, 1);
 
     await expect(stationPage.getByText(second.ticketNo, { exact: true })).toBeVisible({ timeout: REFRESH_BUDGET_MS });
     const secondStationLatencyMs = Date.now() - second.createdAt;
