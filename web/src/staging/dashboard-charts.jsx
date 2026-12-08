@@ -138,21 +138,14 @@ export function AreaChart({
             textAnchor="middle">No activity in this window</text>
         )}
 
-        {/* Draw in reverse so the primary series paints on top where lines overlap
-            (a single active day spikes every series to its own maximum at once).
-            Only the primary series carries the area fill, like the reference. */}
+        {/* Bare lines like the reference. Drawn in reverse so the primary series
+            paints on top where lines overlap (a single active day spikes every
+            series to its own maximum at once). */}
         {[...visible].reverse().map((entry) => {
           const side = entry.axis || entry.key;
           const points = entry.values.map((value, index) => [x(index), y(value, side)]);
-          const line = smoothPath(points);
-          const area = `${line} L${x(labels.length - 1).toFixed(2)} ${(pad.t + plotH).toFixed(2)}`
-            + ` L${x(0).toFixed(2)} ${(pad.t + plotH).toFixed(2)} Z`;
-          const isPrimary = entry === visible[0];
           return (
-            <g key={entry.key}>
-              {isPrimary && <path d={area} fill={`url(#${gradientId}-${entry.key})`} />}
-              <path className="dash-series" d={line} stroke={entry.color} />
-            </g>
+            <path key={entry.key} className="dash-series" d={smoothPath(points)} stroke={entry.color} />
           );
         })}
 

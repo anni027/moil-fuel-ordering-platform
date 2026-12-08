@@ -213,7 +213,6 @@ export default function Reports({ onSessionExpired, actorName = '' }) {
           <aside className="dash-side" aria-label="Dashboard">
             <div className="dash-side-brand">
               <Logo size={30} />
-              <span><b>MOIL Energies</b><small>Realtime overview</small></span>
             </div>
             <nav className="dash-nav" aria-label="Ledger views">
               <NavItem icon="chart" label="Realtime overview" active={tab === 'stations'}
@@ -309,7 +308,6 @@ export default function Reports({ onSessionExpired, actorName = '' }) {
               <span className="value">{kpi.value}</span>
               {kpi.delta !== undefined && <Delta value={kpi.delta} />}
             </div>
-            <div className="hint">{kpi.hint}</div>
           </div>
         ))}
       </section>
@@ -332,6 +330,7 @@ export default function Reports({ onSessionExpired, actorName = '' }) {
           <AreaChart
             labels={current.map((row) => dayLabel(row.day))}
             series={chartSeries}
+            height={232}
             formatLeft={axisMoney}
             formatRight={axisLitres}
             ariaLabel="Daily gross sales, posted volume and collection counts"
@@ -381,11 +380,14 @@ export default function Reports({ onSessionExpired, actorName = '' }) {
             empty="No stations."
             detail={(row) => [
               ['Average per collection', row.collections > 0 ? litres(Math.round(Number(row.volumeMl) / row.collections)) : '—'],
-              ['Share of window', `${sharePct(row.volumeMl, performanceVolume).toFixed(1)}%`],
               ['Variance days', `${row.varianceDays} of the last ${days}`],
               ['Last collection', dt(row.lastCollectionAt)],
               ['Station id', row.stationId],
             ]}
+            ring={(row) => ({
+              pct: sharePct(row.volumeMl, performanceVolume),
+              color: SERIES_COLORS.flame, caption: 'of window volume',
+            })}
           />
         </>}
 
@@ -408,6 +410,11 @@ export default function Reports({ onSessionExpired, actorName = '' }) {
               ['Volume left', litres(row.availableMl)],
               ['Organisation id', row.id],
             ]}
+            ring={(row) => ({
+              pct: sharePct(row.outstandingCents,
+                (Number(row.outstandingCents) || 0) + (Number(row.availableCents) || 0)),
+              color: SERIES_COLORS.blue, caption: 'Credit used',
+            })}
           />
         </>}
 
@@ -425,10 +432,13 @@ export default function Reports({ onSessionExpired, actorName = '' }) {
             rows={bySector}
             empty="No sectors."
             detail={(row) => [
-              ['Share of billed gross', `${sharePct(row.grossCents, sectorTotal).toFixed(1)}%`],
               ['Average per client', row.organisations ? money(Number(row.grossCents) / row.organisations) : '—'],
               ['Volume', litres(row.volumeMl)],
             ]}
+            ring={(row) => ({
+              pct: sharePct(row.grossCents, sectorTotal),
+              color: SERIES_COLORS.flame, caption: 'of billed gross',
+            })}
           />
           <h3 style={{ margin: '20px 0 0', fontSize: 13 }}>By province</h3>
           <DetailTable

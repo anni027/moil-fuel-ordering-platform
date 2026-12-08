@@ -126,7 +126,7 @@ export default function Portal() {
   const available = tabs.length > 0 || (actor.orgId && ticketRoles.includes(actor.role));
 
   return (
-    <div className="staging">
+    <div className={`staging${active === 'reports' ? ' staging-wide' : ''}`}>
       <header className="staging-header">
         <div className="staging-width row between wrap">
           <Brand />

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { matches, useSearch } from '../ui.jsx';
+import { Ring } from './dashboard-charts.jsx';
 
 const Chevron = () => (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6"
@@ -8,7 +9,7 @@ const Chevron = () => (
 
 /* Table with expandable detail rows: the header row stays scannable and the
    measurement-heavy fields open on demand, exactly like the reference layout. */
-export function DetailTable({ cols, rows, detail, empty = 'Nothing here yet.', rowKey }) {
+export function DetailTable({ cols, rows, detail, ring, empty = 'Nothing here yet.', rowKey }) {
   const query = useSearch();
   const [open, setOpen] = useState(() => new Set());
   const shown = query ? (rows || []).filter((row) => matches(row, query)) : (rows || []);
@@ -53,11 +54,20 @@ export function DetailTable({ cols, rows, detail, empty = 'Nothing here yet.', r
                 {isOpen && entries.length > 0 && (
                   <tr className="dash-detail">
                     <td colSpan={cols.length}>
-                      <dl className="dash-detail-grid">
-                        {entries.map(([label, value]) => (
-                          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
-                        ))}
-                      </dl>
+                      <div className="dash-detail-flex">
+                        <dl className="dash-detail-grid">
+                          {entries.map(([label, value]) => (
+                            <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+                          ))}
+                        </dl>
+                        {ring && ring(row) && (
+                          <div className="dash-detail-ring">
+                            <Ring value={ring(row).pct} color={ring(row).color} size={62} thickness={6}
+                              label={ring(row).caption} />
+                            <small>{ring(row).caption}</small>
+                          </div>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 )}

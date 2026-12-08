@@ -7,6 +7,9 @@
 .staging-header .brand { padding: 0; }
 .staging-name { overflow-wrap: anywhere; }
 .staging-width { width: min(1120px, 100%); margin-inline: auto; }
+/* On Reports the dashboard breaks out to a wider app window; widen the portal
+   header and tabs to match so the chrome does not sit in a narrower column. */
+.staging-wide .staging-width { width: min(1480px, calc(100vw - 28px)); }
 .staging-logo { width: 34px; height: 34px; }
 .staging-code { font-size: 1.125rem; letter-spacing: 0.2em; }
 .staging-qr { display: block; max-width: 100%; height: auto; margin-inline: auto; }
