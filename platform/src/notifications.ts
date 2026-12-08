@@ -14,7 +14,7 @@ export type ClaimedJob = {
   org_id: string | null;
   station_id: string | null;
   audience: 'organisation' | 'operators';
-  channel: 'email' | 'whatsapp';
+  channel: 'email' | 'whatsapp' | 'sms';
   recipient: string;
   recipient_name: string;
   org_name: string;
@@ -28,12 +28,18 @@ type Queryable = { query: (text: string, values?: unknown[]) => Promise<{ rows: 
 export type EmailTransport =
   | { kind: 'disabled' }
   | { kind: 'dry-run' }
-  | { kind: 'graph'; tenantId: string; clientId: string; clientSecret: string; sender: string };
+  | { kind: 'graph'; tenantId: string; clientId: string; clientSecret: string; sender: string }
+  | { kind: 'sendgrid'; apiKey: string; sender: string };
 export type WhatsAppTransport =
   | { kind: 'disabled' }
   | { kind: 'dry-run' }
-  | { kind: 'cloud'; token: string; phoneNumberId: string };
-export type TransportConfig = { email: EmailTransport; whatsapp: WhatsAppTransport };
+  | { kind: 'cloud'; token: string; phoneNumberId: string }
+  | { kind: 'twilio'; accountSid: string; authToken: string; from: string };
+export type SmsTransport =
+  | { kind: 'disabled' }
+  | { kind: 'dry-run' }
+  | { kind: 'twilio'; accountSid: string; authToken: string; from: string };
+export type TransportConfig = { email: EmailTransport; whatsapp: WhatsAppTransport; sms: SmsTransport };
 
 const number = (value: unknown) => {
   const parsed = Number(value ?? 0);
@@ -112,8 +118,8 @@ export function renderNotification(job: ClaimedJob) {
 
 function transportName(env: NodeJS.ProcessEnv, key: string) {
   const value = (env[key] ?? 'disabled').trim().toLowerCase();
-  if (!['disabled', 'dry-run', 'graph', 'cloud'].includes(value)) {
-    throw new Error(`${key} must be one of disabled, dry-run, graph or cloud.`);
+  if (!['disabled', 'dry-run', 'graph', 'cloud', 'twilio', 'sendgrid'].includes(value)) {
+    throw new Error(`${key} must be one of disabled, dry-run, graph, cloud, twilio or sendgrid.`);
   }
   return value;
 }
@@ -124,22 +130,48 @@ function required(env: NodeJS.ProcessEnv, name: string) {
   return value;
 }
 
-export function parseTransportConfig(env: NodeJS.ProcessEnv): TransportConfig {
+export function parseEmailTransport(env: NodeJS.ProcessEnv): EmailTransport {
   const email = transportName(env, 'MOIL_EMAIL_TRANSPORT');
+  if (!['disabled', 'dry-run', 'graph', 'sendgrid'].includes(email)) {
+    throw new Error('MOIL_EMAIL_TRANSPORT must be one of disabled, dry-run, graph or sendgrid.');
+  }
+  if (email === 'graph') {
+    return { kind: 'graph', tenantId: required(env, 'MOIL_GRAPH_TENANT_ID'),
+      clientId: required(env, 'MOIL_GRAPH_CLIENT_ID'),
+      clientSecret: required(env, 'MOIL_GRAPH_CLIENT_SECRET'),
+      sender: required(env, 'MOIL_GRAPH_SENDER') };
+  }
+  if (email === 'sendgrid') {
+    return { kind: 'sendgrid', apiKey: required(env, 'MOIL_SENDGRID_API_KEY'),
+      sender: required(env, 'MOIL_SENDGRID_FROM') };
+  }
+  return { kind: email as 'disabled' | 'dry-run' };
+}
+
+export function parseTransportConfig(env: NodeJS.ProcessEnv): TransportConfig {
   const whatsapp = transportName(env, 'MOIL_WHATSAPP_TRANSPORT');
-  if (email === 'cloud') throw new Error('MOIL_EMAIL_TRANSPORT does not support cloud; use graph, dry-run or disabled.');
-  if (whatsapp === 'graph') throw new Error('MOIL_WHATSAPP_TRANSPORT does not support graph; use cloud, dry-run or disabled.');
+  const sms = transportName(env, 'MOIL_SMS_TRANSPORT');
+  if (!['disabled', 'dry-run', 'cloud', 'twilio'].includes(whatsapp)) {
+    throw new Error('MOIL_WHATSAPP_TRANSPORT must be one of disabled, dry-run, cloud or twilio.');
+  }
+  if (!['disabled', 'dry-run', 'twilio'].includes(sms)) {
+    throw new Error('MOIL_SMS_TRANSPORT must be one of disabled, dry-run or twilio.');
+  }
+  const twilio = () => ({
+    accountSid: required(env, 'MOIL_TWILIO_ACCOUNT_SID'),
+    authToken: required(env, 'MOIL_TWILIO_AUTH_TOKEN'),
+  });
   return {
-    email: email === 'graph'
-      ? { kind: 'graph', tenantId: required(env, 'MOIL_GRAPH_TENANT_ID'),
-          clientId: required(env, 'MOIL_GRAPH_CLIENT_ID'),
-          clientSecret: required(env, 'MOIL_GRAPH_CLIENT_SECRET'),
-          sender: required(env, 'MOIL_GRAPH_SENDER') }
-      : { kind: email as 'disabled' | 'dry-run' },
+    email: parseEmailTransport(env),
     whatsapp: whatsapp === 'cloud'
       ? { kind: 'cloud', token: required(env, 'MOIL_WHATSAPP_TOKEN'),
           phoneNumberId: required(env, 'MOIL_WHATSAPP_PHONE_NUMBER_ID') }
-      : { kind: whatsapp as 'disabled' | 'dry-run' },
+      : whatsapp === 'twilio'
+        ? { kind: 'twilio', ...twilio(), from: required(env, 'MOIL_TWILIO_WHATSAPP_FROM') }
+        : { kind: whatsapp as 'disabled' | 'dry-run' },
+    sms: sms === 'twilio'
+      ? { kind: 'twilio', ...twilio(), from: required(env, 'MOIL_TWILIO_SMS_FROM') }
+      : { kind: sms as 'disabled' | 'dry-run' },
   };
 }
 
@@ -168,6 +200,20 @@ async function graphToken(config: Extract<EmailTransport, { kind: 'graph' }>, fe
 
 export async function sendEmail(config: TransportConfig, message: { to: string; subject: string; text: string },
     fetchImpl: FetchLike = fetch) {
+  if (config.email.kind === 'sendgrid') {
+    const response = await fetchImpl('https://api.sendgrid.com/v3/mail/send', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${config.email.apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        personalizations: [{ to: [{ email: message.to }] }],
+        from: { email: config.email.sender },
+        subject: message.subject,
+        content: [{ type: 'text/plain', value: message.text }],
+      }),
+    });
+    if (!response.ok) throw new Error(`SendGrid send failed with status ${response.status}.`);
+    return { id: response.headers.get('x-message-id') ?? `sendgrid-${Date.now()}` };
+  }
   if (config.email.kind !== 'graph') throw new Error('Email transport is not configured for sending.');
   const token = await graphToken(config.email, fetchImpl);
   const response = await fetchImpl(
@@ -184,8 +230,32 @@ export async function sendEmail(config: TransportConfig, message: { to: string; 
   return { id: response.headers.get('request-id') ?? `graph-${Date.now()}` };
 }
 
+// Twilio's Messages endpoint speaks both SMS and WhatsApp; WhatsApp numbers are
+// prefixed with whatsapp: and outbound copy outside the 24h window needs an
+// approved template on the Twilio side.
+async function twilioMessage(config: { accountSid: string; authToken: string },
+    message: { to: string; from: string; body: string }, fetchImpl: FetchLike) {
+  const response = await fetchImpl(
+    `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(config.accountSid)}/Messages.json`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${config.accountSid}:${config.authToken}`).toString('base64')}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({ To: message.to, From: message.from, Body: message.body }).toString(),
+    });
+  if (!response.ok) throw new Error(`Twilio send failed with status ${response.status}.`);
+  const payload = await response.json() as { sid?: string };
+  if (!payload.sid) throw new Error('Twilio response did not include a message sid.');
+  return { id: payload.sid };
+}
+
 export async function sendWhatsApp(config: TransportConfig, message: { to: string; text: string },
     fetchImpl: FetchLike = fetch) {
+  if (config.whatsapp.kind === 'twilio') {
+    const to = message.to.startsWith('whatsapp:') ? message.to : `whatsapp:${message.to}`;
+    return twilioMessage(config.whatsapp, { to, from: config.whatsapp.from, body: message.text }, fetchImpl);
+  }
   if (config.whatsapp.kind !== 'cloud') throw new Error('WhatsApp transport is not configured for sending.');
   const response = await fetchImpl(
     `https://graph.facebook.com/v21.0/${encodeURIComponent(config.whatsapp.phoneNumberId)}/messages`, {
@@ -200,6 +270,12 @@ export async function sendWhatsApp(config: TransportConfig, message: { to: strin
   const id = payload.messages?.[0]?.id;
   if (!id) throw new Error('WhatsApp response did not include a message id.');
   return { id };
+}
+
+export async function sendSms(config: TransportConfig, message: { to: string; text: string },
+    fetchImpl: FetchLike = fetch) {
+  if (config.sms.kind !== 'twilio') throw new Error('SMS transport is not configured for sending.');
+  return twilioMessage(config.sms, { to: message.to, from: config.sms.from, body: message.text }, fetchImpl);
 }
 
 export async function runNotificationWorker(input: {
@@ -218,7 +294,7 @@ export async function runNotificationWorker(input: {
 
   for (const job of claimed.rows) {
     const message = renderNotification(job);
-    const transport = job.channel === 'email' ? config.email : config.whatsapp;
+    const transport = job.channel === 'email' ? config.email : job.channel === 'sms' ? config.sms : config.whatsapp;
     try {
       if (!job.recipient) {
         await finish(job, 'skipped', 'no_recipient');
@@ -231,6 +307,10 @@ export async function runNotificationWorker(input: {
         result.skipped += 1;
       } else if (job.channel === 'email') {
         const sent = await sendEmail(config, { to: job.recipient, subject: message.subject, text: message.body });
+        await finish(job, 'sent', undefined, sent.id);
+        result.sent += 1;
+      } else if (job.channel === 'sms') {
+        const sent = await sendSms(config, { to: job.recipient, text: `${message.subject}\n\n${message.body}` });
         await finish(job, 'sent', undefined, sent.id);
         result.sent += 1;
       } else {
@@ -261,7 +341,8 @@ export function startNotificationLoop(input: {
   if (!Number.isInteger(intervalMs) || intervalMs < 1 || intervalMs > 2_147_483_647) {
     throw new Error('Invalid MOIL_NOTIFICATION_INTERVAL_MS.');
   }
-  const paused = !input.dryRun && input.config.email.kind === 'disabled' && input.config.whatsapp.kind === 'disabled';
+  const paused = !input.dryRun && input.config.email.kind === 'disabled'
+    && input.config.whatsapp.kind === 'disabled' && input.config.sms.kind === 'disabled';
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const tick = async () => {

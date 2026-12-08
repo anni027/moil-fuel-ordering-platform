@@ -51,11 +51,16 @@ test('operator copy names the customer while customer copy does not', () => {
 });
 
 test('transport config defaults to disabled and requires credentials when enabled', () => {
-  assert.deepEqual(parseTransportConfig({}), { email: { kind: 'disabled' }, whatsapp: { kind: 'disabled' } });
+  assert.deepEqual(parseTransportConfig({}), {
+    email: { kind: 'disabled' }, whatsapp: { kind: 'disabled' }, sms: { kind: 'disabled' },
+  });
   assert.deepEqual(parseTransportConfig({ MOIL_EMAIL_TRANSPORT: 'dry-run' }).email, { kind: 'dry-run' });
   assert.throws(() => parseTransportConfig({ MOIL_EMAIL_TRANSPORT: 'graph' }), /MOIL_GRAPH_TENANT_ID/);
   assert.throws(() => parseTransportConfig({ MOIL_WHATSAPP_TRANSPORT: 'cloud' }), /MOIL_WHATSAPP_TOKEN/);
   assert.throws(() => parseTransportConfig({ MOIL_EMAIL_TRANSPORT: 'nonsense' }), /MOIL_EMAIL_TRANSPORT/);
+  assert.throws(() => parseTransportConfig({ MOIL_EMAIL_TRANSPORT: 'sendgrid' }), /MOIL_SENDGRID_API_KEY/);
+  assert.throws(() => parseTransportConfig({ MOIL_SMS_TRANSPORT: 'twilio' }), /MOIL_TWILIO_ACCOUNT_SID/);
+  assert.throws(() => parseTransportConfig({ MOIL_SMS_TRANSPORT: 'cloud' }), /MOIL_SMS_TRANSPORT/);
 });
 
 function fakeDb(rows) {
@@ -149,17 +154,65 @@ test('the standalone paused loop keeps the worker process alive', { timeout: 5_0
   }
 });
 
-test('one failed delivery does not stop the rest of the batch', async () => {
-  const original = globalThis.fetch;
+test('one failed delivery does not stop the rest of the batch', async () => {  const original = globalThis.fetch;
   globalThis.fetch = async () => ({ ok: false, status: 503, headers: new Map() });
   try {
     const db = fakeDb([job({ delivery_id: '1' }), job({ delivery_id: '2', recipient: '' })]);
     const config = { email: { kind: 'graph', tenantId: 't', clientId: 'c', clientSecret: 's', sender: 's@example.test' },
-      whatsapp: { kind: 'disabled' } };
+      whatsapp: { kind: 'disabled' }, sms: { kind: 'disabled' } };
     const summary = await runNotificationWorker({ db, config, log: { error: () => {} } });
     assert.deepEqual(summary, { claimed: 2, sent: 0, simulated: 0, skipped: 1, failed: 1 });
     assert.deepEqual(db.finished.map((row) => row.status), ['failed', 'skipped']);
     assert.equal(db.finished[0].error, 'Graph token request failed with status 503.');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('sms deliveries go out through Twilio', async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return { ok: true, status: 201, headers: new Map(), json: async () => ({ sid: 'SM123' }) };
+  };
+  try {
+    const db = fakeDb([job({ delivery_id: '7', channel: 'sms', recipient: '+260970000000' })]);
+    const config = parseTransportConfig({ MOIL_SMS_TRANSPORT: 'twilio', MOIL_TWILIO_ACCOUNT_SID: 'AC1',
+      MOIL_TWILIO_AUTH_TOKEN: 'tok', MOIL_TWILIO_SMS_FROM: '+260211111111' });
+    const summary = await runNotificationWorker({ db, config });
+    assert.deepEqual(summary, { claimed: 1, sent: 1, simulated: 0, skipped: 0, failed: 0 });
+    assert.match(calls[0].url, /Accounts\/AC1\/Messages\.json/);
+    assert.match(calls[0].init.body, /To=%2B260970000000/);
+    assert.equal(db.finished[0].providerId, 'SM123');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('whatsapp and email can also be sent through Twilio and SendGrid', async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes('sendgrid')) {
+      return { ok: true, status: 202, headers: new Map([['x-message-id', 'SG1']]) };
+    }
+    return { ok: true, status: 201, headers: new Map(), json: async () => ({ sid: 'SM456' }) };
+  };
+  try {
+    const config = parseTransportConfig({
+      MOIL_EMAIL_TRANSPORT: 'sendgrid', MOIL_SENDGRID_API_KEY: 'key', MOIL_SENDGRID_FROM: 'ops@example.test',
+      MOIL_WHATSAPP_TRANSPORT: 'twilio', MOIL_TWILIO_ACCOUNT_SID: 'AC1', MOIL_TWILIO_AUTH_TOKEN: 'tok',
+      MOIL_TWILIO_WHATSAPP_FROM: 'whatsapp:+14155238886',
+    });
+    const db = fakeDb([job({ delivery_id: '8', channel: 'whatsapp', recipient: '+260970000000' }),
+      job({ delivery_id: '9', channel: 'email' })]);
+    const summary = await runNotificationWorker({ db, config });
+    assert.deepEqual(summary, { claimed: 2, sent: 2, simulated: 0, skipped: 0, failed: 0 });
+    assert.match(calls[0].init.body, /From=whatsapp%3A%2B14155238886/);
+    assert.match(calls[0].init.body, /To=whatsapp%3A%2B260970000000/);
+    assert.equal(db.finished[1].providerId, 'SG1');
   } finally {
     globalThis.fetch = original;
   }

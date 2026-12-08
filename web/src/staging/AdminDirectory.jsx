@@ -179,7 +179,9 @@ export function Users({ actor, onSessionExpired }) {
 
   return <>
     {token && <Card title={token.resetToken ? 'Password reset token' : 'Invitation token'}>
-      <p>Share this token privately with <strong>{token.identifier}</strong>. It expires {dt(token.expiresAt)} (Zambia time) and will not appear in the user list.</p>
+      {token.emailed
+        ? <p>The {(token.resetToken ? 'password reset' : 'invitation')} was emailed to <strong>{token.identifier}</strong>. The token below is a fallback if it does not arrive.</p>
+        : <p>Share this token privately with <strong>{token.identifier}</strong>. It expires {dt(token.expiresAt)} (Zambia time) and will not appear in the user list.</p>}
       <output className="mono staging-wrap" aria-label={token.resetToken ? 'Password reset token' : 'Activation token'}>
         {token.resetToken ?? token.activationToken}
       </output>

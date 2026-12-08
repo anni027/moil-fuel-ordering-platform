@@ -5,6 +5,7 @@ import { audit, isOperator, mayInvite, roles, type Actor, type Role } from './ac
 import { issueInvitation, issuePasswordReset, renewInvitation } from './accounts.js';
 import { asUser, throttle } from './auth.js';
 import { context, denied, missing, objectSchema, Problem, text, uuid } from './http.js';
+import { parseEmailTransport, sendEmail } from './notifications.js';
 
 type Site = { db: Pool; authKey: Buffer };
 type Page = { after?: string };
@@ -31,6 +32,31 @@ const page = <T extends { id: string }>(rows: T[]) => ({
 
 function requireOperator(actor: Actor) {
   if (!isOperator(actor.role)) throw denied();
+}
+
+// Invitations and resets are emailed when an email transport is configured. The
+// token stays in the response as a fallback so an admin can always deliver it.
+async function deliverCredential(kind: 'invitation' | 'reset', identifier: string, token: string) {
+  if (!identifier.includes('@')) return { emailed: false };
+  let transport;
+  try {
+    transport = parseEmailTransport(process.env);
+  } catch {
+    return { emailed: false };
+  }
+  if (transport.kind === 'disabled' || transport.kind === 'dry-run') return { emailed: false };
+  const origin = (process.env.MOIL_ORIGIN ?? '').replace(/\/+$/, '');
+  const subject = kind === 'invitation' ? 'Your MOIL portal invitation' : 'Your MOIL password reset';
+  const text = kind === 'invitation'
+    ? `You have been invited to the MOIL portal.\n\nOpen ${origin} and choose "Have an invitation?", then paste this one-time token:\n\n${token}\n\nIt can be used once and expires soon.`
+    : `A password reset was requested for your MOIL account.\n\nOpen ${origin} and choose "Reset password", then paste this one-time token:\n\n${token}\n\nIf you did not request it, ignore this email.`;
+  try {
+    await sendEmail({ email: transport, whatsapp: { kind: 'disabled' }, sms: { kind: 'disabled' } },
+      { to: identifier, subject, text });
+    return { emailed: true };
+  } catch {
+    return { emailed: false };
+  }
 }
 
 async function checkOrg(db: PoolClient, id: string) {
@@ -126,7 +152,8 @@ export function registerDirectory(api: FastifyInstance, site: Site) {
         const stations = await db.query('SELECT id FROM moil.stations WHERE id = ANY($1::uuid[])', [stationIds]);
         if (stations.rowCount !== stationIds.length) throw missing();
       }
-      return await issueInvitation(db, context(req, actor), { identifier, name, role, orgId, stationIds });
+      const invite = await issueInvitation(db, context(req, actor), { identifier, name, role, orgId, stationIds });
+      return { ...invite, ...await deliverCredential('invitation', invite.identifier, invite.activationToken) };
     });
     return reply.code(201).send({ data });
   });
@@ -136,12 +163,13 @@ export function registerDirectory(api: FastifyInstance, site: Site) {
       await throttle(site, 'user-invite-ip', req.ip, 25, 60);
       return await asUser(site, req, async (db, actor) => {
         if (!isOperator(actor.role) && actor.role !== 'org_admin') throw denied();
-        const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string }>(`
-          SELECT role, org_id, status FROM moil.users WHERE id = $1 AND ($2::uuid IS NULL OR org_id = $2) FOR UPDATE`,
+        const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string; identifier: string }>(`
+          SELECT role, org_id, status, identifier FROM moil.users WHERE id = $1 AND ($2::uuid IS NULL OR org_id = $2) FOR UPDATE`,
           [req.params.id, actor.orgId]);
         if (!user || !mayInvite(actor, user.role, user.org_id)) throw missing();
         if (user.status !== 'invited') throw new Problem(409, 'INVITE_ALREADY_ACCEPTED', 'The user has already been activated.');
-        return { data: await renewInvitation(db, context(req, actor), req.params.id) };
+        const credential = await renewInvitation(db, context(req, actor), req.params.id);
+        return { data: { ...credential, ...await deliverCredential('invitation', user.identifier, credential.activationToken) } };
       });
     });
 
@@ -149,13 +177,14 @@ export function registerDirectory(api: FastifyInstance, site: Site) {
     await throttle(site, 'password-reset-issue-ip', req.ip, 20, 60);
     return asUser(site, req, async (db, actor) => {
       if (!isOperator(actor.role) && actor.role !== 'org_admin') throw denied();
-      const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string }>(`
-        SELECT role,org_id,status FROM moil.users WHERE id = $1 AND ($2::uuid IS NULL OR org_id = $2) FOR UPDATE`,
+      const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string; identifier: string }>(`
+        SELECT role,org_id,status,identifier FROM moil.users WHERE id = $1 AND ($2::uuid IS NULL OR org_id = $2) FOR UPDATE`,
       [req.params.id, actor.orgId]);
       if (!user || actor.id === req.params.id || !mayInvite(actor, user.role, user.org_id)
           || (actor.role === 'org_admin' && user.role === 'org_admin')) throw missing();
       if (user.status !== 'active') throw new Problem(409, 'ACCOUNT_NOT_ACTIVE', 'Only active accounts can reset their password.');
-      return { data: await issuePasswordReset(db, context(req, actor), req.params.id) };
+      const credential = await issuePasswordReset(db, context(req, actor), req.params.id);
+      return { data: { ...credential, ...await deliverCredential('reset', user.identifier, credential.resetToken) } };
     }, 10);
   });
 
