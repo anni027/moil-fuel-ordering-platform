@@ -1,15 +1,15 @@
-import React, { useState } from 'react';
-import { Chip, Icon, dt } from '../ui.jsx';
+import React, { useRef, useState } from 'react';
+import { Chip, Icon, Logo, SearchCtx, dt } from '../ui.jsx';
 import { WORKSPACE_REFRESH_MS } from './auto-refresh.js';
 import { money } from './booking-values.js';
 import { Message } from './controls.jsx';
 import { bucketLabel, csvFilename } from './report-values.js';
 import { AutoRefreshState, DataState, PageControls, usePagedData } from './workspace-controls.jsx';
 import { useData } from './workspace-data.js';
-import { AreaChart, ChartLegend, Donut, SERIES_COLORS, Sparkline } from './dashboard-charts.jsx';
+import { AreaChart, ChartLegend, MiniBars, Ring, SERIES_COLORS } from './dashboard-charts.jsx';
 import { DetailTable } from './dashboard-table.jsx';
 import {
-  axisLitres, axisMoney, dayLabel, deltaPct, ranked, rangeLabel, sharePct, sparkValues, sumRows, windowSplit,
+  axisLitres, axisMoney, dayLabel, deltaPct, ranked, rangeLabel, sharePct, sumRows, windowSplit,
 } from './dashboard-values.js';
 import './dashboard.css';
 
@@ -40,12 +40,33 @@ function Delta({ value }) {
   return <span className={`delta ${direction}`}>{value > 0 ? '+' : ''}{shown}%</span>;
 }
 
-export default function Reports({ onSessionExpired }) {
+function NavItem({ icon, label, active = false, onClick, children, chevron = false, open = true }) {
+  return (
+    <button type="button" className={`dash-nav-item${active ? ' on' : ''}`} aria-current={active || undefined}
+      aria-expanded={chevron ? open : undefined} onClick={onClick}>
+      <Icon name={icon} size={16} />
+      <span>{label}</span>
+      {chevron && (
+        <span className={`dash-nav-chev${open ? '' : ' closed'}`}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+        </span>
+      )}
+      {children}
+    </button>
+  );
+}
+
+export default function Reports({ onSessionExpired, actorName = '' }) {
   const [days, setDays] = useState(30);
   const [tab, setTab] = useState('stations');
   const [hidden, setHidden] = useState(() => new Set());
   const [exporting, setExporting] = useState('');
   const [exportError, setExportError] = useState('');
+  const [query, setQuery] = useState('');
+  const [sourcesOpen, setSourcesOpen] = useState(true);
+  const [exportsOpen, setExportsOpen] = useState(true);
+  const ledgerRef = useRef(null);
 
   const series = useData(`/admin/overview/series?days=${days * 2}`, onSessionExpired);
   const overview = useData(`/admin/overview?days=${days}`, onSessionExpired);
@@ -90,6 +111,13 @@ export default function Reports({ onSessionExpired }) {
     audit.reload();
   };
 
+  const goToTab = (id) => {
+    setTab(id);
+    ledgerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const initials = (actorName || 'M O').split(/\s+/).filter(Boolean).slice(0, 2)
+    .map((part) => part[0].toUpperCase()).join('');
+
   const rows = series.result?.data ?? [];
   const { current, previous } = windowSplit(rows, days);
   const sales = overview.result?.data?.sales;
@@ -106,28 +134,40 @@ export default function Reports({ onSessionExpired }) {
   const byProvince = demographics.result?.data?.byProvince ?? [];
   const sectorTotal = sumRows(bySector, 'grossCents');
 
+  const grossTotal = sumRows(current, 'grossCents');
+  const volumeTotal = sumRows(current, 'volumeMl');
+  const postsTotal = sumRows(current, 'collections');
+  const prevGross = sumRows(previous, 'grossCents');
+  const prevVolume = sumRows(previous, 'volumeMl');
+  const prevPosts = sumRows(previous, 'collections');
+  const avgCollection = postsTotal > 0 ? grossTotal / postsTotal : 0;
+  const prevAvg = prevPosts > 0 ? prevGross / prevPosts : 0;
+  const deliveryCount = deliveries.result?.data?.length ?? 0;
+  const creditUsed = outstanding + available > 0 ? (outstanding / (outstanding + available)) * 100 : 0;
+
   const kpis = [
     {
-      key: 'gross', icon: 'wallet', label: 'Gross sales', value: money(sumRows(current, 'grossCents')),
-      delta: deltaPct(sumRows(current, 'grossCents'), sumRows(previous, 'grossCents')),
-      hint: `${days}-day window`, spark: sparkValues(current, 'grossCents'), color: SERIES_COLORS.flame,
+      key: 'gross', label: 'Gross sales', value: money(grossTotal),
+      delta: deltaPct(grossTotal, prevGross), hint: `${days}-day window`,
     },
     {
-      key: 'volume', icon: 'drops', label: 'Fuel sold', value: litres(sumRows(current, 'volumeMl')),
-      delta: deltaPct(sumRows(current, 'volumeMl'), sumRows(previous, 'volumeMl')),
-      hint: 'Posted volume', spark: sparkValues(current, 'volumeMl'), color: SERIES_COLORS.blue,
+      key: 'volume', label: 'Fuel sold', value: litres(volumeTotal),
+      delta: deltaPct(volumeTotal, prevVolume), hint: 'Posted volume',
     },
     {
-      key: 'posts', icon: 'box', label: 'Collections', value: sumRows(current, 'collections').toLocaleString('en-ZM'),
-      delta: deltaPct(sumRows(current, 'collections'), sumRows(previous, 'collections')),
-      hint: 'Posts logged', spark: sparkValues(current, 'collections'), color: SERIES_COLORS.slate,
+      key: 'posts', label: 'Collections', value: postsTotal.toLocaleString('en-ZM'),
+      delta: deltaPct(postsTotal, prevPosts), hint: 'Posts logged',
     },
     {
-      key: 'outstanding', icon: 'clock', label: 'Outstanding', value: money(outstanding),
+      key: 'avg', label: 'Avg collection', value: money(Math.round(avgCollection)),
+      delta: deltaPct(avgCollection, prevAvg), hint: 'Per collection',
+    },
+    {
+      key: 'outstanding', label: 'Outstanding', value: money(outstanding),
       hint: `${organisations.length} org${organisations.length === 1 ? '' : 's'} billed`,
     },
     {
-      key: 'available', icon: 'gauge', label: 'Credit available', value: money(available),
+      key: 'available', label: 'Credit available', value: money(available),
       hint: heldCount ? `${heldCount} on hold` : 'Credit open',
     },
   ];
@@ -168,6 +208,71 @@ export default function Reports({ onSessionExpired }) {
 
   return (
     <div className="dash">
+      <SearchCtx.Provider value={query}>
+        <div className="dash-shell">
+          <aside className="dash-side" aria-label="Dashboard">
+            <div className="dash-side-brand">
+              <Logo size={30} />
+              <span><b>MOIL Energies</b><small>Realtime overview</small></span>
+            </div>
+            <nav className="dash-nav" aria-label="Ledger views">
+              <NavItem icon="chart" label="Realtime overview" active={tab === 'stations'}
+                onClick={() => { setTab('stations'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
+              <NavItem icon="wallet" label="Organisation credit" active={tab === 'credit'}
+                onClick={() => goToTab('credit')} />
+              <NavItem icon="users" label="Client mix" active={tab === 'demographics'}
+                onClick={() => goToTab('demographics')} />
+              <NavItem icon="list" label="Data sources" chevron open={sourcesOpen}
+                onClick={() => setSourcesOpen((value) => !value)} />
+              {sourcesOpen && (
+                <div className="dash-nav-group">
+                  <button type="button" className={`dash-nav-sub${tab === 'stations' ? ' on' : ''}`}
+                    onClick={() => goToTab('stations')}>Station performance</button>
+                  <button type="button" className={`dash-nav-sub${tab === 'deliveries' ? ' on' : ''}`}
+                    onClick={() => goToTab('deliveries')}>Notifications</button>
+                  <button type="button" className={`dash-nav-sub${tab === 'audit' ? ' on' : ''}`}
+                    onClick={() => goToTab('audit')}>Audit log</button>
+                </div>
+              )}
+              <NavItem icon="book" label="Ledger"
+                onClick={() => ledgerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
+              <NavItem icon="download" label="Exports" chevron open={exportsOpen}
+                onClick={() => setExportsOpen((value) => !value)} />
+              {exportsOpen && (
+                <div className="dash-nav-group">
+                  {reportNames.map((report) => (
+                    <button key={report} type="button" className="dash-nav-sub" disabled={Boolean(exporting)}
+                      onClick={() => download(report)}>
+                      {exporting === report ? 'Preparing…' : reportLabels[report]}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </nav>
+            <div className="dash-side-foot">
+              <span className="live"><span className="livedot on" />Live · {days}D window</span>
+              <button type="button" className="icon-btn" aria-label="Refresh dashboard" title="Refresh dashboard"
+                onClick={refresh} disabled={series.loading || overview.loading}>
+                <Icon name="refresh" size={15} />
+              </button>
+            </div>
+          </aside>
+
+          <div className="dash-main">
+            <div className="dash-topbar">
+              <div className="dash-search">
+                <Icon name="search" size={15} />
+                <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Search the ledger…" aria-label="Search the ledger" />
+              </div>
+              <button type="button" className="dash-bell" aria-label="Notification deliveries"
+                title="Notification deliveries" onClick={() => goToTab('deliveries')}>
+                <Icon name="bell" size={17} />
+                {deliveryCount > 0 && <i>{deliveryCount}</i>}
+              </button>
+              <span className="dash-avatar" title={actorName || 'Signed in'} aria-hidden="true">{initials}</span>
+            </div>
+
       <div className="dash-note">
         <Icon name="shield" size={15} />
         <span><b>Staging only.</b> These figures cover synthetic staging activity and never include production data.</span>
@@ -190,18 +295,6 @@ export default function Reports({ onSessionExpired }) {
           </div>
           <button type="button" className="btn ghost sm" onClick={refresh}
             disabled={series.loading || overview.loading}>Refresh</button>
-          <details className="dash-menu">
-            <summary className="btn ghost sm"><Icon name="download" size={14} /> Export</summary>
-            <div className="dash-menu-list">
-              {reportNames.map((report) => (
-                <button key={report} type="button" disabled={Boolean(exporting)}
-                  onClick={() => download(report)}>
-                  <Icon name="list" size={14} />
-                  {exporting === report ? 'Preparing…' : reportLabels[report]}
-                </button>
-              ))}
-            </div>
-          </details>
         </div>
       </header>
 
@@ -211,22 +304,18 @@ export default function Reports({ onSessionExpired }) {
       <section className="dash-kpis" aria-label="Key figures">
         {kpis.map((kpi) => (
           <div key={kpi.key} className="dash-kpi">
-            <div className="label"><Icon name={kpi.icon} size={14} />{kpi.label}</div>
+            <div className="label">{kpi.label}</div>
             <div className="line">
               <span className="value">{kpi.value}</span>
               {kpi.delta !== undefined && <Delta value={kpi.delta} />}
             </div>
-            <div className="foot">
-              <span className="hint">{kpi.hint}</span>
-              {kpi.spark?.length > 1 && kpi.spark.some((value) => Number(value) !== 0) && (
-                <Sparkline className="spark" values={kpi.spark} color={kpi.color} />
-              )}
-            </div>
+            <div className="hint">{kpi.hint}</div>
           </div>
         ))}
       </section>
 
       <div className="dash-grid">
+        <div className="dash-col">
         <section className="dash-panel">
           <div className="dash-panel-head">
             <div>
@@ -249,69 +338,7 @@ export default function Reports({ onSessionExpired }) {
           />
         </section>
 
-        <aside className="dash-rail">
-          <section className="dash-panel">
-            <div className="dash-rail-head"><b>Top stations</b><span>by volume</span></div>
-            {topStations.length ? (
-              <div className="dash-rank">
-                {topStations.map((station, index) => (
-                  <div key={station.stationId} className={`dash-rank-row${index === 0 ? ' top' : ''}`}>
-                    <span className="dash-rank-badge">{index + 1}</span>
-                    <span className="dash-rank-name">
-                      {station.stationName}
-                      <small>{station.stationCode}</small>
-                    </span>
-                    <span className="dash-rank-value">{litres(station.value)}</span>
-                    <span className="dash-rank-bar"><i style={{ width: `${Math.max(3, station.share)}%` }} /></span>
-                  </div>
-                ))}
-              </div>
-            ) : <p className="dash-empty">No collections in this period.</p>}
-          </section>
-
-          <section className="dash-panel">
-            <div className="dash-rail-head"><b>Outstanding by age</b><span>{money(ageingTotal)}</span></div>
-            {buckets.length ? (
-              <div className="dash-facts">
-                {buckets.map((bucket, index) => (
-                  <div key={bucket.bucket} className="dash-fact">
-                    <span className="k">
-                      <i style={{ background: SECTOR_COLORS[index % SECTOR_COLORS.length] }} />
-                      <span>{bucketLabel(bucket.bucket)}</span>
-                    </span>
-                    <span className="v">
-                      {money(bucket.outstandingCents)}
-                      <small>{bucket.organisations} org</small>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : <p className="dash-empty">Nothing is overdue.</p>}
-          </section>
-
-          <section className="dash-panel">
-            <div className="dash-rail-head"><b>Client mix</b><span>by billed gross</span></div>
-            {sectorSlices.length ? (
-              <>
-                <Donut slices={sectorSlices} centerValue={axisMoney(sectorTotal)} centerLabel="billed" />
-                <div className="dash-facts">
-                  {sectorSlices.map((slice) => (
-                    <div key={slice.key} className="dash-fact">
-                      <span className="k"><i style={{ background: slice.color }} /><span>{slice.name}</span></span>
-                      <span className="v">
-                        {money(slice.value)}
-                        <small>{sharePct(slice.value, sectorTotal).toFixed(0)}%</small>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </>
-            ) : <p className="dash-empty">No billed clients yet.</p>}
-          </section>
-        </aside>
-      </div>
-
-      <section className="dash-panel">
+      <section className="dash-panel dash-ledger" ref={ledgerRef}>
         <div className="dash-panel-head">
           <div>
             <h2>Ledger</h2>
@@ -470,6 +497,104 @@ export default function Reports({ onSessionExpired }) {
           <PageControls state={audit} />
         </>}
       </section>
+        </div>
+
+        <aside className="dash-rail">
+          <section className="dash-panel">
+            <div className="dash-rail-head"><b>Stations</b><span>{days}D</span></div>
+            <div className="dash-rail-stat">
+              <span className="dash-rail-stat-label">Fuel sold</span>
+              <div className="dash-rail-stat-line">
+                <b>{litres(volumeTotal)}</b>
+                <Delta value={deltaPct(volumeTotal, prevVolume)} />
+              </div>
+            </div>
+            <div className="dash-rail-split">
+              <div className="dash-rail-metric">
+                <span>Collections</span>
+                <b>{postsTotal.toLocaleString('en-ZM')}</b>
+                <small>posts in window</small>
+              </div>
+              <div className="dash-rail-ring">
+                <Ring value={creditUsed} color={SERIES_COLORS.flame} label="Credit used" />
+                <small>Credit used</small>
+              </div>
+            </div>
+            <div className="dash-facts">
+              <div className="dash-fact"><span className="k"><span>Gross sales</span></span><span className="v">{money(grossTotal)}</span></div>
+              <div className="dash-fact"><span className="k"><span>Outstanding</span></span><span className="v">{money(outstanding)}</span></div>
+              <div className="dash-fact"><span className="k"><span>Credit available</span></span><span className="v">{money(available)}</span></div>
+            </div>
+            <div className="dash-rail-subhead">Top stations</div>
+            {topStations.length ? (
+              <div className="dash-rank">
+                {topStations.map((station, index) => (
+                  <div key={station.stationId} className={`dash-rank-row${index === 0 ? ' top' : ''}`}>
+                    <span className="dash-rank-badge">{index + 1}</span>
+                    <span className="dash-rank-name">
+                      {station.stationName}
+                      <small>{station.stationCode}</small>
+                    </span>
+                    <span className="dash-rank-value">{litres(station.value)}</span>
+                    <span className="dash-rank-bar"><i style={{ width: `${Math.max(3, station.share)}%` }} /></span>
+                  </div>
+                ))}
+              </div>
+            ) : <p className="dash-empty">No collections in this period.</p>}
+          </section>
+
+          <section className="dash-panel">
+            <div className="dash-rail-head"><b>Client mix</b><span>by billed gross</span></div>
+            {sectorSlices.length ? (
+              <>
+                <div className="dash-rail-stat">
+                  <span className="dash-rail-stat-label">Billed gross</span>
+                  <div className="dash-rail-stat-line"><b>{money(sectorTotal)}</b></div>
+                </div>
+                <MiniBars items={sectorSlices.map((slice) => ({
+                  key: slice.key, label: slice.name, value: slice.value, title: money(slice.value),
+                }))} />
+                <div className="dash-facts">
+                  {sectorSlices.map((slice) => (
+                    <div key={slice.key} className="dash-fact">
+                      <span className="k"><i style={{ background: slice.color }} /><span>{slice.name}</span></span>
+                      <span className="v">
+                        {money(slice.value)}
+                        <small>{sharePct(slice.value, sectorTotal).toFixed(0)}%</small>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : <p className="dash-empty">No billed clients yet.</p>}
+          </section>
+
+          <section className="dash-panel">
+            <div className="dash-rail-head"><b>Outstanding by age</b><span>{money(ageingTotal)}</span></div>
+            {buckets.length ? (
+              <div className="dash-facts">
+                {buckets.map((bucket, index) => (
+                  <div key={bucket.bucket} className="dash-fact">
+                    <span className="k">
+                      <i style={{ background: SECTOR_COLORS[index % SECTOR_COLORS.length] }} />
+                      <span>{bucketLabel(bucket.bucket)}</span>
+                    </span>
+                    <span className="v">
+                      {money(bucket.outstandingCents)}
+                      <small>{bucket.organisations} org</small>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : <p className="dash-empty">Nothing is overdue.</p>}
+          </section>
+        </aside>
+      </div>
+
+
+          </div>
+        </div>
+      </SearchCtx.Provider>
     </div>
   );
 }

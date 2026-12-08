@@ -176,6 +176,7 @@ const paths = {
   clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
   check: <><path d="M4.5 12.5 10 18 20 6.5" /></>,
   download: <><path d="M12 3.5v11" /><path d="m7.5 10 4.5 4.5L16.5 10" /><path d="M4.5 20h15" /></>,
+  refresh: <><path d="M20 11a8 8 0 1 0-2.6 6.1" /><path d="M20 4.5V11h-6.5" /></>,
   logout: <><path d="M14 3.5h4.5A1.5 1.5 0 0 1 20 5v14a1.5 1.5 0 0 1-1.5 1.5H14" /><path d="M10 8l-4 4 4 4" /><path d="M6 12h10" /></>,
 };
 export const Icon = ({ name, size = 17, stroke = 1.7, className = '' }) => (

@@ -108,7 +108,7 @@ export function AreaChart({
         <defs>
           {visible.map((entry) => (
             <linearGradient key={entry.key} id={`${gradientId}-${entry.key}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={entry.color} stopOpacity="0.22" />
+              <stop offset="0%" stopColor={entry.color} stopOpacity="0.1" />
               <stop offset="100%" stopColor={entry.color} stopOpacity="0" />
             </linearGradient>
           ))}
@@ -138,15 +138,19 @@ export function AreaChart({
             textAnchor="middle">No activity in this window</text>
         )}
 
-        {visible.map((entry) => {
+        {/* Draw in reverse so the primary series paints on top where lines overlap
+            (a single active day spikes every series to its own maximum at once).
+            Only the primary series carries the area fill, like the reference. */}
+        {[...visible].reverse().map((entry) => {
           const side = entry.axis || entry.key;
           const points = entry.values.map((value, index) => [x(index), y(value, side)]);
           const line = smoothPath(points);
           const area = `${line} L${x(labels.length - 1).toFixed(2)} ${(pad.t + plotH).toFixed(2)}`
             + ` L${x(0).toFixed(2)} ${(pad.t + plotH).toFixed(2)} Z`;
+          const isPrimary = entry === visible[0];
           return (
             <g key={entry.key}>
-              <path d={area} fill={`url(#${gradientId}-${entry.key})`} />
+              {isPrimary && <path d={area} fill={`url(#${gradientId}-${entry.key})`} />}
               <path className="dash-series" d={line} stroke={entry.color} />
             </g>
           );
@@ -241,6 +245,40 @@ export function Donut({ slices = [], size = 108, thickness = 13, centerLabel, ce
           <span>{centerLabel}</span>
         </div>
       )}
+    </div>
+  );
+}
+
+export function Ring({ value = 0, size = 56, thickness = 6, color = SERIES_COLORS.flame, label }) {
+  const pct = Math.min(100, Math.max(0, Number(value) || 0));
+  const radius = (size - thickness) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const length = (pct / 100) * circumference;
+  return (
+    <div className="dash-ring" style={{ width: size, height: size }}>
+      <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label={label || `${Math.round(pct)} percent`}>
+        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="#f1f1f4" strokeWidth={thickness} />
+        {pct > 0 && <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke={color} strokeWidth={thickness}
+          strokeLinecap="round" strokeDasharray={`${length} ${circumference - length}`}
+          transform={`rotate(-90 ${size / 2} ${size / 2})`} />}
+      </svg>
+      <span>{Math.round(pct)}%</span>
+    </div>
+  );
+}
+
+export function MiniBars({ items = [], height = 64 }) {
+  const max = Math.max(0, ...items.map((item) => Number(item.value) || 0));
+  return (
+    <div className="dash-minibars">
+      {items.map((item) => (
+        <div key={item.key ?? item.label} className="dash-minibar" title={`${item.label}: ${item.title ?? item.value}`}>
+          <span className="track" style={{ height }}>
+            <i style={{ height: `${max > 0 ? Math.max(6, ((Number(item.value) || 0) / max) * 100) : 6}%` }} />
+          </span>
+          <span className="dash-minibar-label">{item.label}</span>
+        </div>
+      ))}
     </div>
   );
 }
