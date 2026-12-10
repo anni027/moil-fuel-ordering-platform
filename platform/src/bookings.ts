@@ -2,7 +2,7 @@ import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
 import { audit, isOperator, type Actor } from './access.js';
-import { asUser } from './auth.js';
+import { asUser, throttle } from './auth.js';
 import { assertNotBlacklisted } from './blacklist.js';
 import { priceBooking, products, vatModes, type Product, type VatMode } from './booking-money.js';
 import { canonicalName, canonicalVehicle, collectionWindowOpen, macCode, macIdentity, openCode, sealCode, syntheticDriverRef } from './collection-fields.js';
@@ -24,7 +24,7 @@ type CreateInput = DraftInput & { rateId: string; driverIdRef: string; driverLic
 type Ticket = { id: string; ticketNo: string; stationId: string; stationCode: string; product: Product; status: string;
   volumeMl: string; windowStart: Date; windowEnd: Date; expiresAt: Date };
 type StoredTicket = Ticket & { grossCents: string; taxCents: string; netCents: string; rateId: string;
-  vehicleRef: string; driverName: string; orgId: string; createdBy: string; requestHash: string };
+  vehicleRef: string; driverName: string; orgId: string; createdBy: string; requestHash: string; canReveal: boolean };
 type PendingLimit = { id: string; org_id: string; requested_by: string; revision: string };
 
 const idSchema = objectSchema({ id: uuid });
@@ -54,7 +54,7 @@ const queueColumns = `t.id, 'TKT-' || r.station_code || '-' || to_char(t.local_d
 const ticketColumns = `${queueColumns}, t.rate_id AS "rateId",
   t.net_cents AS "netCents", t.tax_cents AS "taxCents", t.gross_cents AS "grossCents",
   t.vehicle_ref AS "vehicleRef", t.driver_name AS "driverName", t.org_id AS "orgId", t.created_by AS "createdBy",
-  t.request_hash AS "requestHash"`;
+  t.created_by = moil.actor_id() AS "canReveal", t.request_hash AS "requestHash"`;
 const ticketTables = `FROM moil.booking_tickets t JOIN moil.booking_rates r ON r.id = t.rate_id
   LEFT JOIN moil.booking_cancellations c ON c.ticket_id = t.id
   LEFT JOIN moil.fuel_collections f ON f.ticket_id = t.id`;
@@ -63,7 +63,7 @@ const rateJson = (r: Rate) => ({ ...r, unitPriceCents: Number(r.unitPriceCents),
 function moneyView(t: StoredTicket) {
   return { ...queueView(t), vehicleRef: t.vehicleRef, driverName: t.driverName,
     rateId: t.rateId, orgId: t.orgId, netCents: Number(t.netCents),
-    taxCents: Number(t.taxCents), grossCents: Number(t.grossCents), currency: 'USD' };
+    taxCents: Number(t.taxCents), grossCents: Number(t.grossCents), currency: 'USD', canReveal: t.canReveal };
 }
 
 function queueView(t: Ticket) {
@@ -460,30 +460,42 @@ export function registerBookings(api: FastifyInstance, site: Site & { dualCredit
     }));
 
   // Read back the current collection code. Only the user who booked the ticket
-  // may see it; the code is sealed at rest and never leaves the server otherwise.
+  // may see it; the ownership predicate lives in SQL and the code is sealed at
+  // rest behind a definer function.
   api.get<{ Params: Id }>('/tickets/:id/code', { schema: { params: idSchema } },
     async (req) => asUser(site, req, async (db, actor) => {
+      await throttle(site, 'ticket-code-read', actor.id, 30, 60);
       const orgId = isOperator(actor.role) ? null : bookingOrg(actor);
-      const ticket = await getTicket(db, req.params.id, orgId);
-      if (ticket.createdBy !== actor.id) throw denied();
+      if (!orgId) throw denied();
+      // Share the booking lock so a concurrent rotation cannot hand back a stale code.
+      await db.query('SELECT pg_advisory_xact_lock_shared(3445724,hashtext($1))', [orgId]);
+      const { rows: [ticket] } = await db.query<StoredTicket>(`SELECT ${ticketColumns} ${ticketTables}
+        WHERE t.id = $1 AND t.org_id = $2 AND t.created_by = $3 FOR SHARE OF t`,
+      [req.params.id, orgId, actor.id]);
+      if (!ticket) throw missing();
       if (ticket.status === 'cancelled') return { data: { status: 'cancelled' } };
-      const { rows: [code] } = await db.query<{ generation: number; sealed: Buffer | null; verified: boolean }>(`
-        SELECT c.generation, c.sealed_code AS sealed,
-          EXISTS (SELECT 1 FROM moil.booking_otp_verifications v
-            WHERE v.ticket_id = c.ticket_id AND v.generation = c.generation) AS verified
-        FROM moil.booking_codes c WHERE c.ticket_id = $1 ORDER BY c.generation DESC LIMIT 1`, [ticket.id]);
+      const { rows: [code] } = await db.query<{ generation: number; sealed_code: Buffer | null }>(
+        'SELECT generation, sealed_code FROM moil.booker_sealed_code($1)', [ticket.id]);
       if (!code) return { data: { status: 'none' } };
-      if (code.verified || ticket.status === 'collected') {
-        return { data: { status: 'redeemed', generation: code.generation } };
-      }
+      await audit(db, context(req, actor), 'ticket.code_read', ticket.id, { generation: code.generation });
+      if (ticket.status === 'collected') return { data: { status: 'redeemed', generation: code.generation } };
+      const { rowCount: verified } = await db.query(
+        'SELECT 1 FROM moil.booking_otp_verifications WHERE ticket_id = $1 AND generation = $2',
+        [ticket.id, code.generation]);
+      if (verified) return { data: { status: 'redeemed', generation: code.generation } };
       const now = new Date();
       const beforeWindow = now.getTime() < ticket.windowStart.getTime() - 30 * 60_000;
       if (!beforeWindow && !collectionWindowOpen(now, ticket.windowStart, ticket.windowEnd, ticket.expiresAt)) {
         return { data: { status: 'expired', generation: code.generation } };
       }
-      if (!code.sealed) return { data: { status: 'unavailable', generation: code.generation } };
-      return { data: { status: 'active', otp: openCode(site.authKey, ticket.id, code.generation, code.sealed),
-        generation: code.generation, expiresAt: ticket.windowEnd } };
+      if (!code.sealed_code) return { data: { status: 'unavailable', generation: code.generation } };
+      try {
+        return { data: { status: 'active', generation: code.generation, expiresAt: ticket.windowEnd,
+          otp: openCode(site.authKey, ticket.id, code.generation, code.sealed_code) } };
+      } catch {
+        // A legacy row or a rotated auth key must not become a 500.
+        return { data: { status: 'unavailable', generation: code.generation } };
+      }
     }));
 
   api.get<{ Querystring: Page & { stationId: string } }>('/station/queue', {

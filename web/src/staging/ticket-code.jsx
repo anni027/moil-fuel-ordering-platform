@@ -46,9 +46,9 @@ export default function TicketCode({ ticket, onSessionExpired }) {
   const known = knownCodeState(ticket.status);
   if (state.phase === 'idle') {
     if (known) return <Chip tone={known[0]}>{known[1]}</Chip>;
-    return ['booked', 'checked_in'].includes(ticket.status)
-      ? <button type="button" className="btn ghost sm" onClick={load}>Show code</button>
-      : <span className="muted">—</span>;
+    if (!['booked', 'checked_in'].includes(ticket.status)) return <span className="muted">-</span>;
+    if (!ticket.canReveal) return <span className="muted" title="Only the person who booked can view this code">-</span>;
+    return <button type="button" className="btn ghost sm" onClick={load}>Show code</button>;
   }
   if (state.phase === 'loading') return <span className="muted" role="status">Loading code…</span>;
   if (state.phase === 'error') {
