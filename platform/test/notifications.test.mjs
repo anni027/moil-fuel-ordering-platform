@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { formatMoney, formatVolume, parseTransportConfig, renderNotification,
   runNotificationWorker, startNotificationLoop } from '../dist/notifications.js';
+import { sealCode } from '../dist/collection-fields.js';
 
 const job = (overrides = {}) => ({
   delivery_id: '1', intent_id: '1', event: 'ticket.booked', entity_id: '00000000-0000-0000-0000-000000000001',
@@ -213,6 +214,139 @@ test('whatsapp and email can also be sent through Twilio and SendGrid', async ()
     assert.match(calls[0].init.body, /From=whatsapp%3A%2B14155238886/);
     assert.match(calls[0].init.body, /To=whatsapp%3A%2B260970000000/);
     assert.equal(db.finished[1].providerId, 'SG1');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('ticket.code_issued rendering includes the OTP only when detail.otp is present', () => {
+  const withOtp = renderNotification(job({
+    event: 'ticket.code_issued',
+    detail: { volumeMl: 40_000, grossCents: 1_120_000, otp: '123456' },
+  }));
+  assert.ok(withOtp.body.includes('123456'));
+  assert.ok(withOtp.body.includes('Lusaka Depot'));
+
+  const withoutOtp = renderNotification(job({ event: 'ticket.code_issued' }));
+  assert.match(withoutOtp.body, /portal/i);
+  assert.doesNotMatch(withoutOtp.body, /\b\d{6}\b/);
+  assert.doesNotMatch(withoutOtp.subject + withoutOtp.body, /\b\d{6}\b/);
+});
+
+test('worker sends ticket.code_issued with the decrypted code in the request body', async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return { ok: true, status: 202, headers: new Map([['x-message-id', 'SG9']]) };
+  };
+  try {
+    const key = Buffer.alloc(32, 7);
+    const codeJob = job({ event: 'ticket.code_issued', channel: 'email' });
+    const sealedJob = {
+      ...codeJob,
+      code_seal: sealCode(key, codeJob.entity_id, 1, '654321'),
+      code_generation: 1,
+    };
+    const config = parseTransportConfig({
+      MOIL_EMAIL_TRANSPORT: 'sendgrid', MOIL_SENDGRID_API_KEY: 'key', MOIL_SENDGRID_FROM: 'ops@example.test',
+    });
+    const db = fakeDb([sealedJob]);
+    const summary = await runNotificationWorker({ db, config, codeKey: key });
+    assert.equal(summary.sent, 1);
+    assert.deepEqual(summary, { claimed: 1, sent: 1, simulated: 0, skipped: 0, failed: 0 });
+    assert.equal(db.finished[0].status, 'sent');
+    assert.equal(db.finished[0].providerId, 'SG9');
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].init.body.includes('654321'));
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('ticket.code_issued without a codeKey is skipped as code_unavailable without sending', async () => {
+  const original = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    return { ok: true, status: 202, headers: new Map([['x-message-id', 'SG9']]) };
+  };
+  try {
+    const key = Buffer.alloc(32, 7);
+    const codeJob = job({ event: 'ticket.code_issued', channel: 'email' });
+    const sealedJob = {
+      ...codeJob,
+      code_seal: sealCode(key, codeJob.entity_id, 1, '654321'),
+      code_generation: 1,
+    };
+    const config = parseTransportConfig({
+      MOIL_EMAIL_TRANSPORT: 'sendgrid', MOIL_SENDGRID_API_KEY: 'key', MOIL_SENDGRID_FROM: 'ops@example.test',
+    });
+    const db = fakeDb([sealedJob]);
+    const summary = await runNotificationWorker({ db, config });
+    assert.equal(summary.skipped, 1);
+    assert.deepEqual(summary, { claimed: 1, sent: 0, simulated: 0, skipped: 1, failed: 0 });
+    assert.equal(db.finished[0].status, 'skipped');
+    assert.equal(db.finished[0].error, 'code_unavailable');
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('ticket.code_issued with a tampered seal is skipped as code_unavailable without sending', async () => {
+  const original = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    return { ok: true, status: 202, headers: new Map([['x-message-id', 'SG9']]) };
+  };
+  try {
+    const key = Buffer.alloc(32, 7);
+    const codeJob = job({ event: 'ticket.code_issued', channel: 'email' });
+    const tampered = Buffer.from(sealCode(key, codeJob.entity_id, 1, '654321'));
+    tampered[tampered.length - 1] ^= 0xff;
+    const sealedJob = { ...codeJob, code_seal: tampered, code_generation: 1 };
+    const config = parseTransportConfig({
+      MOIL_EMAIL_TRANSPORT: 'sendgrid', MOIL_SENDGRID_API_KEY: 'key', MOIL_SENDGRID_FROM: 'ops@example.test',
+    });
+    const db = fakeDb([sealedJob]);
+    const summary = await runNotificationWorker({ db, config, codeKey: key });
+    assert.equal(summary.skipped, 1);
+    assert.deepEqual(summary, { claimed: 1, sent: 0, simulated: 0, skipped: 1, failed: 0 });
+    assert.equal(db.finished[0].status, 'skipped');
+    assert.equal(db.finished[0].error, 'code_unavailable');
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('dry-run ticket.code_issued simulates without a codeKey and without sending', async () => {
+  const original = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    return { ok: true, status: 202, headers: new Map([['x-message-id', 'SG9']]) };
+  };
+  try {
+    const key = Buffer.alloc(32, 7);
+    const codeJob = job({ event: 'ticket.code_issued', channel: 'email' });
+    const sealedJob = {
+      ...codeJob,
+      code_seal: sealCode(key, codeJob.entity_id, 1, '654321'),
+      code_generation: 1,
+    };
+    const config = parseTransportConfig({
+      MOIL_EMAIL_TRANSPORT: 'sendgrid', MOIL_SENDGRID_API_KEY: 'key', MOIL_SENDGRID_FROM: 'ops@example.test',
+    });
+    const db = fakeDb([sealedJob]);
+    const summary = await runNotificationWorker({ db, config, dryRun: true });
+    assert.equal(summary.simulated, 1);
+    assert.deepEqual(summary, { claimed: 1, sent: 0, simulated: 1, skipped: 0, failed: 0 });
+    assert.equal(db.finished[0].status, 'simulated');
+    assert.equal(db.finished[0].providerId, 'dry-run');
+    assert.equal(fetchCalls, 0);
   } finally {
     globalThis.fetch = original;
   }

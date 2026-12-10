@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { isOperator } from './access.js';
 import { asUser } from './auth.js';
+import { openCode } from './collection-fields.js';
 import { objectSchema, Problem } from './http.js';
 
 type Site = { db: Pool; authKey: Buffer };
@@ -13,7 +14,7 @@ export type ClaimedJob = {
   entity_id: string;
   org_id: string | null;
   station_id: string | null;
-  audience: 'organisation' | 'operators';
+  audience: 'organisation' | 'operators' | 'booker';
   channel: 'email' | 'whatsapp' | 'sms';
   recipient: string;
   recipient_name: string;
@@ -21,6 +22,8 @@ export type ClaimedJob = {
   station_name: string;
   detail: Record<string, unknown>;
   attempts: number;
+  code_seal?: Buffer | Uint8Array | null;
+  code_generation?: number | null;
 };
 
 type Queryable = { query: (text: string, values?: unknown[]) => Promise<{ rows: unknown[] }> };
@@ -61,8 +64,9 @@ export function formatVolume(ml: unknown) {
 const label = (value: unknown, fallback = 'the station') =>
   typeof value === 'string' && value.trim() ? value.trim() : fallback;
 
-// Plain-text, channel-neutral copy. Never includes codes, tokens, full driver
-// references or evidence; those stay inside the authenticated portal.
+// Plain-text, channel-neutral copy. Codes and tokens never appear here except
+// in ticket.code_issued, which is addressed to the booker alone and decrypted
+// by the worker at send time; driver references and evidence stay in the portal.
 export function renderNotification(job: ClaimedJob) {
   const detail = job.detail ?? {};
   const station = label(job.station_name, 'the station');
@@ -79,6 +83,13 @@ export function renderNotification(job: ClaimedJob) {
         : { subject: `Booking confirmed at ${station}`, body:
             `Your booking for ${volume} of fuel (${money}) at ${station} is confirmed. ` +
             'Open the MOIL portal for the collection window and driver instructions.' };
+    case 'ticket.code_issued': {
+      const otp = typeof detail.otp === 'string' && /^\d{6}$/.test(detail.otp) ? detail.otp : null;
+      return { subject: `Collection code for ${station}`, body:
+        `Your booking at ${station} is confirmed: ${volume} of fuel (${money}).` +
+        (otp ? ` Your collection code is ${otp}.` : ' Open the MOIL portal to view your collection code.') +
+        ' The driver shows this code at the gate; do not share it.' };
+    }
     case 'ticket.cancelled':
       return { subject: `Booking cancelled at ${station}`, body:
         `A booking at ${station} has been cancelled. The reserved credit has been released.` };
@@ -279,9 +290,10 @@ export async function sendSms(config: TransportConfig, message: { to: string; te
 }
 
 export async function runNotificationWorker(input: {
-  db: Queryable; config: TransportConfig; limit?: number; dryRun?: boolean; log?: Pick<Console, 'error' | 'warn'>;
+  db: Queryable; config: TransportConfig; limit?: number; dryRun?: boolean;
+  codeKey?: Buffer | null; log?: Pick<Console, 'error' | 'warn'>;
 }) {
-  const { db, config, dryRun = false } = input;
+  const { db, config, dryRun = false, codeKey = null } = input;
   const log = input.log ?? console;
   const limit = Math.min(100, Math.max(1, input.limit ?? 20));
   const claimed = await db.query('SELECT * FROM moil.claim_notification_jobs($1)', [limit]) as { rows: ClaimedJob[] };
@@ -293,19 +305,42 @@ export async function runNotificationWorker(input: {
   };
 
   for (const job of claimed.rows) {
-    const message = renderNotification(job);
     const transport = job.channel === 'email' ? config.email : job.channel === 'sms' ? config.sms : config.whatsapp;
     try {
       if (!job.recipient) {
         await finish(job, 'skipped', 'no_recipient');
         result.skipped += 1;
-      } else if (dryRun || transport.kind === 'dry-run') {
+        continue;
+      }
+      if (dryRun || transport.kind === 'dry-run') {
         await finish(job, 'simulated', undefined, 'dry-run');
         result.simulated += 1;
-      } else if (transport.kind === 'disabled') {
+        continue;
+      }
+      if (transport.kind === 'disabled') {
         await finish(job, 'skipped', 'transport_disabled');
         result.skipped += 1;
-      } else if (job.channel === 'email') {
+        continue;
+      }
+      // A code message is only useful with its code. Unseal it now, at send time:
+      // the sealed bytes ride on the delivery, and the plaintext never at rest.
+      if (job.event === 'ticket.code_issued') {
+        const sealed = job.code_seal ? Buffer.from(job.code_seal as Uint8Array) : null;
+        if (!codeKey || !sealed || job.code_generation == null) {
+          await finish(job, 'skipped', 'code_unavailable');
+          result.skipped += 1;
+          continue;
+        }
+        try {
+          job.detail = { ...job.detail, otp: openCode(codeKey, String(job.entity_id), job.code_generation, sealed) };
+        } catch {
+          await finish(job, 'skipped', 'code_unavailable');
+          result.skipped += 1;
+          continue;
+        }
+      }
+      const message = renderNotification(job);
+      if (job.channel === 'email') {
         const sent = await sendEmail(config, { to: job.recipient, subject: message.subject, text: message.body });
         await finish(job, 'sent', undefined, sent.id);
         result.sent += 1;

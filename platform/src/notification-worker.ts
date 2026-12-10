@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { startRedisNotificationScheduler } from './notification-scheduler.js';
 import { parseTransportConfig, runNotificationWorker, startNotificationLoop } from './notifications.js';
+import { authKey } from './config.js';
 
 const url = process.env.MOIL_DATABASE_URL;
 if (!url) {
@@ -26,6 +27,15 @@ try {
   process.exit(1);
 }
 
+// Code messages decrypt their sealed OTP at send time. Without a valid key
+// they are recorded as code_unavailable instead of failing the process.
+let codeKey: Buffer | null = null;
+try {
+  codeKey = authKey(process.env);
+} catch {
+  codeKey = null;
+}
+
 const pool = new pg.Pool({ connectionString: url, max: 2, connectionTimeoutMillis: 5_000 });
 pool.on('error', () => console.error('An idle notification database connection failed.'));
 const log = {
@@ -41,7 +51,7 @@ if (loop) {
   try {
     running = redisUrl
       ? startRedisNotificationScheduler({ redisUrl, intervalMs, log, poll: async (signal) => {
-          if (!paused && !signal.aborted) await runNotificationWorker({ db: pool, config, limit, dryRun, log });
+          if (!paused && !signal.aborted) await runNotificationWorker({ db: pool, config, limit, dryRun, codeKey, log });
         } })
       : startNotificationLoop({ db: pool, config, intervalMs, limit, dryRun, log });
   } catch {
@@ -77,7 +87,7 @@ if (loop) {
   }
 } else {
   try {
-    const summary = await runNotificationWorker({ db: pool, config, limit, dryRun, log });
+    const summary = await runNotificationWorker({ db: pool, config, limit, dryRun, codeKey, log });
     console.log(JSON.stringify({ event: 'notification_worker_run', dryRun,
       email: config.email.kind, whatsapp: config.whatsapp.kind, sms: config.sms.kind, ...summary }));
     await pool.end();

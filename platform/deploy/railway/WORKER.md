@@ -72,6 +72,13 @@ context after verification.
    Proactive WhatsApp copy outside the 24-hour customer window needs approved
    templates on the provider side; a trial Twilio account only reaches verified
    numbers.
+
+   Collection-code messages (`ticket.code_issued`) additionally need
+   `MOIL_AUTH_KEY` on the worker, set to the same value as on `api`: the worker
+   unseals the booker's code at send time and never sees plaintext at rest.
+   Without it (or with a wrong key) those deliveries are recorded as `skipped`
+   with `code_unavailable` instead of failing the loop. Treat the key as a
+   production secret: it also protects authenticator secrets in the database.
 5. After verifying the target project and environment in the dashboard, an
    authorized operator can upload only the worker build context from `platform/`.
    The script requires an explicit project ID and environment and fixes the
