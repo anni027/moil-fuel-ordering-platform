@@ -4,6 +4,7 @@ import { post } from './api.js';
 import { WORKSPACE_REFRESH_MS } from './auto-refresh.js';
 import { bookingCreatePayload, bookingPreviewPayload, fuel, litres, money, newKey, syntheticRefPattern } from './booking-values.js';
 import { LabeledField, Message, QrCanvas, useSubmission } from './controls.jsx';
+import TicketCode from './ticket-code.jsx';
 import { AutoRefreshState, DataState, PageControls, usePagedData } from './workspace-controls.jsx';
 import { useData } from './workspace-data.js';
 
@@ -253,9 +254,10 @@ function TicketQr({ number }) {
   </details>;
 }
 
-const ticketColumns = [
+const ticketColumns = (onSessionExpired) => [
   { h: 'Ticket', f: (t) => <span className="mono nowrap">{t.ticketNo}</span> },
   { h: 'Status', f: (t) => <Chip tone={t.status === 'booked' ? 'ok' : 'warn'}>{t.status}</Chip> },
+  { h: 'Code', f: (t) => <TicketCode ticket={t} onSessionExpired={onSessionExpired} /> },
   { h: 'Fuel', f: (t) => fuel(t.product) },
   { h: 'Volume', f: (t) => litres(t.volumeMl), num: true },
   { h: 'Total', f: (t) => money(t.grossCents), num: true },
@@ -284,8 +286,8 @@ function Tickets({ onSessionExpired }) {
     </button>}>
       <AutoRefreshState state={tickets} />
       <DataState state={tickets} label="tickets" />
-      {data && <Table cols={ticketColumns} rows={data} empty="No tickets on this page." />}
-      {data?.length > 0 && <p className="muted">Collection codes are not listed. Ticket cancellation is not available in this portal.</p>}
+      {data && <Table cols={ticketColumns(onSessionExpired)} rows={data} empty="No tickets on this page." />}
+      {data?.length > 0 && <p className="muted">Codes can only be shown for tickets you booked. Ticket cancellation is not available in this portal.</p>}
       <PageControls state={tickets} />
     </Card>
   );
