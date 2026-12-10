@@ -5,7 +5,7 @@ import { audit, isOperator, type Actor } from './access.js';
 import { asUser } from './auth.js';
 import { assertNotBlacklisted } from './blacklist.js';
 import { priceBooking, products, vatModes, type Product, type VatMode } from './booking-money.js';
-import { canonicalName, canonicalVehicle, macCode, macIdentity, syntheticDriverRef } from './collection-fields.js';
+import { canonicalName, canonicalVehicle, collectionWindowOpen, macCode, macIdentity, openCode, sealCode, syntheticDriverRef } from './collection-fields.js';
 import { context, denied, missing, objectSchema, Problem, text, uuid } from './http.js';
 import { requireUnheldOrganisation } from './organisation-holds.js';
 import { stagingPdf } from './staging-pdf.js';
@@ -201,9 +201,9 @@ async function issueCode(db: PoolClient, authKey: Buffer, orgId: string, ticket:
     // Separate domain so we can prevent reissuing an old code without retaining plaintext.
     const fingerprint = createHmac('sha256', authKey).update(`collection-fingerprint/v1:${ticket.id}:${otp}`).digest('hex');
     const inserted = await db.query(`INSERT INTO moil.booking_codes
-      (org_id,ticket_id,generation,mac,code_fingerprint,issued_by,request_key)
-      VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (ticket_id,code_fingerprint) DO NOTHING`,
-    [orgId, ticket.id, generation, mac, fingerprint, userId, requestKey]);
+      (org_id,ticket_id,generation,mac,code_fingerprint,sealed_code,issued_by,request_key)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (ticket_id,code_fingerprint) DO NOTHING`,
+    [orgId, ticket.id, generation, mac, fingerprint, sealCode(authKey, ticket.id, generation, otp), userId, requestKey]);
     if (inserted.rowCount === 1) return otp;
   }
   throw new Problem(503, 'OTP_ISSUE_FAILED', 'Unable to issue a new code. Try again.');
@@ -457,6 +457,33 @@ export function registerBookings(api: FastifyInstance, site: Site & { dualCredit
       const otp = await issueCode(db, site.authKey, orgId, ticket, generation + 1, actor.id, requestKey);
       await audit(db, context(req, actor), 'ticket.otp_regenerated', ticket.id, { generation: generation + 1 });
       return { data: { id: ticket.id, otp, expiresAt: ticket.expiresAt } };
+    }));
+
+  // Read back the current collection code. Only the user who booked the ticket
+  // may see it; the code is sealed at rest and never leaves the server otherwise.
+  api.get<{ Params: Id }>('/tickets/:id/code', { schema: { params: idSchema } },
+    async (req) => asUser(site, req, async (db, actor) => {
+      const orgId = isOperator(actor.role) ? null : bookingOrg(actor);
+      const ticket = await getTicket(db, req.params.id, orgId);
+      if (ticket.createdBy !== actor.id) throw denied();
+      if (ticket.status === 'cancelled') return { data: { status: 'cancelled' } };
+      const { rows: [code] } = await db.query<{ generation: number; sealed: Buffer | null; verified: boolean }>(`
+        SELECT c.generation, c.sealed_code AS sealed,
+          EXISTS (SELECT 1 FROM moil.booking_otp_verifications v
+            WHERE v.ticket_id = c.ticket_id AND v.generation = c.generation) AS verified
+        FROM moil.booking_codes c WHERE c.ticket_id = $1 ORDER BY c.generation DESC LIMIT 1`, [ticket.id]);
+      if (!code) return { data: { status: 'none' } };
+      if (code.verified || ticket.status === 'collected') {
+        return { data: { status: 'redeemed', generation: code.generation } };
+      }
+      const now = new Date();
+      const beforeWindow = now.getTime() < ticket.windowStart.getTime() - 30 * 60_000;
+      if (!beforeWindow && !collectionWindowOpen(now, ticket.windowStart, ticket.windowEnd, ticket.expiresAt)) {
+        return { data: { status: 'expired', generation: code.generation } };
+      }
+      if (!code.sealed) return { data: { status: 'unavailable', generation: code.generation } };
+      return { data: { status: 'active', otp: openCode(site.authKey, ticket.id, code.generation, code.sealed),
+        generation: code.generation, expiresAt: ticket.windowEnd } };
     }));
 
   api.get<{ Querystring: Page & { stationId: string } }>('/station/queue', {

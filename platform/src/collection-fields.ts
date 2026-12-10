@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 
 export const syntheticDriverRef = { type: 'string', pattern: '^SYN-[A-Z0-9-]{3,32}$' };
 
@@ -29,6 +29,24 @@ export function macIdentity(key: Buffer, ticketId: string, f: CollectionIdentity
 
 export function macCode(key: Buffer, ticketId: string, generation: number, code: string) {
   return createHmac('sha256', key).update(`collection-otp/v1:${ticketId}:${generation}:${code}`).digest('hex');
+}
+
+// The issued code is only shown once by design, but the booker may need to read
+// it back. Keep a sealed copy under the platform auth key instead of plaintext.
+export function sealCode(key: Buffer, ticketId: string, generation: number, code: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from(`booking-code/v1:${ticketId}:${generation}`));
+  const sealed = Buffer.concat([cipher.update(code, 'utf8'), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), sealed]);
+}
+
+export function openCode(key: Buffer, ticketId: string, generation: number, value: Buffer) {
+  if (value.length < 29) throw new Error('Invalid sealed code.');
+  const decipher = createDecipheriv('aes-256-gcm', key, value.subarray(0, 12));
+  decipher.setAAD(Buffer.from(`booking-code/v1:${ticketId}:${generation}`));
+  decipher.setAuthTag(value.subarray(12, 28));
+  return Buffer.concat([decipher.update(value.subarray(28)), decipher.final()]).toString('utf8');
 }
 
 // Collection cadence and the reservation expiry are separate. The existing
