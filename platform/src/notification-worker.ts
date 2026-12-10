@@ -35,7 +35,8 @@ const log = {
 
 if (loop) {
   const redisUrl = process.env.MOIL_NOTIFICATION_REDIS_URL;
-  const paused = !dryRun && config.email.kind === 'disabled' && config.whatsapp.kind === 'disabled';
+  const paused = !dryRun && config.email.kind === 'disabled' && config.whatsapp.kind === 'disabled'
+    && config.sms.kind === 'disabled';
   let running: { ready?: Promise<void>; stop(): Promise<void> };
   try {
     running = redisUrl
@@ -66,7 +67,7 @@ if (loop) {
     await running.ready;
     if (!stopping) console.log(JSON.stringify({ event: 'notification_worker_started',
       scheduler: redisUrl ? 'redis' : 'local', intervalMs, limit, dryRun, paused,
-      email: config.email.kind, whatsapp: config.whatsapp.kind }));
+      email: config.email.kind, whatsapp: config.whatsapp.kind, sms: config.sms.kind }));
   } catch {
     if (!stopping) {
       console.error('Notification worker scheduler could not start.');
@@ -78,7 +79,7 @@ if (loop) {
   try {
     const summary = await runNotificationWorker({ db: pool, config, limit, dryRun, log });
     console.log(JSON.stringify({ event: 'notification_worker_run', dryRun,
-      email: config.email.kind, whatsapp: config.whatsapp.kind, ...summary }));
+      email: config.email.kind, whatsapp: config.whatsapp.kind, sms: config.sms.kind, ...summary }));
     await pool.end();
   } catch (error) {
     console.error(JSON.stringify({ event: 'notification_worker_failed',
