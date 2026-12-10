@@ -21,6 +21,19 @@ const queueColumns = [
 export default function StationWork({ day, enabled, allowNew, onSessionExpired, onLock, onRecorded }) {
   const queue = usePagedData('/station/queue', onSessionExpired, { stationId: day.stationId },
     { autoRefreshMs: WORKSPACE_REFRESH_MS });
+  // Polling replaces the queue silently; surface anything that appeared since the
+  // last poll so the station manager actually notices a new booking.
+  const [fresh, setFresh] = useState([]);
+  const seen = useRef(null);
+  useEffect(() => {
+    const rows = queue.result?.data;
+    if (!Array.isArray(rows)) return;
+    if (seen.current === null) { seen.current = new Set(rows.map((row) => row.id)); return; }
+    const added = rows.filter((row) => !seen.current.has(row.id));
+    if (!added.length) return;
+    for (const row of added) seen.current.add(row.id);
+    setFresh(added);
+  }, [queue.result]);
   const [selected, setSelected] = useState(null);
   const [checked, setChecked] = useState(null);
   const [verified, setVerified] = useState(null);
@@ -45,6 +58,14 @@ export default function StationWork({ day, enabled, allowNew, onSessionExpired, 
   };
 
   return <>
+    {fresh.length > 0 && (
+      <div className="alert ok" role="status">
+        <b>New booking{fresh.length > 1 ? 's' : ''} at this station.</b>{' '}
+        {fresh.map((row) => `${row.ticketNo} · ${fuel(row.product)} · ${litres(row.volumeMl)}`).join('   |   ')}
+        <button type="button" className="btn ghost sm" style={{ marginLeft: 10 }}
+          onClick={() => setFresh([])}>Dismiss</button>
+      </div>
+    )}
     <DirectoryCard title="Station queue" state={queue} empty="No active tickets are waiting at this station.">
       {(rows) => <Table rows={rows} cols={[...queueColumns, ...(enabled ? [{
         h: 'Action',
@@ -114,10 +135,10 @@ function GateForm({ stationId, selected, onChecked, onSessionExpired, onBusy, di
         {identityFields.map(([name, label, maxLength]) => <LabeledField key={name} label={label}>
           <input name={name} minLength={2} maxLength={maxLength} autoComplete="off" required />
         </LabeledField>)}
-        <LabeledField label="Synthetic driver ID reference" hint="Example: SYN-ID-123. Do not enter an actual ID number.">
+        <LabeledField label="Driver number" hint="Example: SYN-ID-123. Do not enter an actual ID number.">
           <input name="driverIdRef" {...syntheticInput} autoComplete="off" />
         </LabeledField>
-        <LabeledField label="Synthetic driver licence reference" hint="Example: SYN-LIC-123. Do not enter an actual licence number.">
+        <LabeledField label="Driver licence" hint="Example: SYN-LIC-123. Do not enter an actual licence number.">
           <input name="driverLicenceRef" {...syntheticInput} autoComplete="off" />
         </LabeledField>
       </div>

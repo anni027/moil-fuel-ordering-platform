@@ -138,10 +138,10 @@ function Booking({ onSessionExpired, onCreated }) {
                         Use invented references only. Do not enter real ID or licence numbers.
                       </p>
                       <div className="grid g2">
-                        <LabeledField label="Synthetic driver ID reference" hint="For example, SYN-ID-123. After SYN-, use 3–32 uppercase letters, digits or hyphens.">
+                        <LabeledField label="Driver number" hint="For example, SYN-ID-123. After SYN-, use 3–32 uppercase letters, digits or hyphens.">
                           <input {...syntheticRefInput} name="driverIdRef" value={draft.driverIdRef} onChange={update} />
                         </LabeledField>
-                        <LabeledField label="Synthetic driver licence reference" hint="For example, SYN-LIC-123. After SYN-, use 3–32 uppercase letters, digits or hyphens.">
+                        <LabeledField label="Driver licence" hint="For example, SYN-LIC-123. After SYN-, use 3–32 uppercase letters, digits or hyphens.">
                           <input {...syntheticRefInput} name="driverLicenceRef" value={draft.driverLicenceRef} onChange={update} />
                         </LabeledField>
                       </div>

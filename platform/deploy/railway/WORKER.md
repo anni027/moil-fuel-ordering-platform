@@ -53,11 +53,25 @@ context after verification.
 3. Provision private Redis in the same US West environment. In the worker's
    Railway variables, point `MOIL_NOTIFICATION_REDIS_URL` at the Redis service's
    private URL via a variable reference. Do not configure a public TCP proxy.
-4. Start with both `MOIL_EMAIL_TRANSPORT=disabled` and
-   `MOIL_WHATSAPP_TRANSPORT=disabled`; the loop stays paused. Do not give the
+4. Start with `MOIL_EMAIL_TRANSPORT=disabled`, `MOIL_WHATSAPP_TRANSPORT=disabled`
+   and `MOIL_SMS_TRANSPORT=disabled`; the loop stays paused. Do not give the
    worker `MOIL_AUTH_KEY`, owner credentials, or unnecessary provider secrets.
    Keep any later provider credentials scoped to the worker's Railway variables,
    never in source, Docker build arguments, CLI arguments, or logs.
+
+   Supported transports (all read from Railway variables only):
+
+   | Channel | `MOIL_*_TRANSPORT` | Credentials |
+   | --- | --- | --- |
+   | Email | `graph` | `MOIL_GRAPH_TENANT_ID`, `MOIL_GRAPH_CLIENT_ID`, `MOIL_GRAPH_CLIENT_SECRET`, `MOIL_GRAPH_SENDER` |
+   | Email | `sendgrid` | `MOIL_SENDGRID_API_KEY`, `MOIL_SENDGRID_FROM` |
+   | WhatsApp | `cloud` (Meta) | `MOIL_WHATSAPP_TOKEN`, `MOIL_WHATSAPP_PHONE_NUMBER_ID` |
+   | WhatsApp | `twilio` | `MOIL_TWILIO_ACCOUNT_SID`, `MOIL_TWILIO_AUTH_TOKEN`, `MOIL_TWILIO_WHATSAPP_FROM` |
+   | SMS | `twilio` | `MOIL_TWILIO_ACCOUNT_SID`, `MOIL_TWILIO_AUTH_TOKEN`, `MOIL_TWILIO_SMS_FROM` |
+
+   Proactive WhatsApp copy outside the 24-hour customer window needs approved
+   templates on the provider side; a trial Twilio account only reaches verified
+   numbers.
 5. After verifying the target project and environment in the dashboard, an
    authorized operator can upload only the worker build context from `platform/`.
    The script requires an explicit project ID and environment and fixes the
@@ -75,12 +89,12 @@ and startup logs. Expect `notification_worker_started` with both transports
 disabled, `scheduler: "redis"`, and `paused: true`. Startup alone does not
 demonstrate queue processing.
 
-For a functional check, set **both** transports to `dry-run` only against a
+For a functional check, set **all** transports to `dry-run` only against a
 synthetic staging database, enqueue a synthetic notification through the app,
 and confirm its delivery reaches `simulated` in the operator delivery view
 without sending a real message. `dry-run` writes queue state; if only one
-transport is set to `dry-run`, deliveries for the disabled channel can be marked
-`skipped`. Restore both transports to `disabled` after the check. If a worker
+transport is set to `dry-run`, deliveries for the disabled channels can be marked
+`skipped`. Restore the transports to `disabled` after the check. If a worker
 fails to start or repeatedly fails batches, inspect its logs and verify the
 private PostgreSQL URL, runtime role and applied migrations; do not expose the
 database to troubleshoot. To stop processing immediately, stop the worker

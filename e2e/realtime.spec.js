@@ -43,8 +43,8 @@ async function bookTicket(page, station, volumeLitres, vehicleRef) {
   await page.getByLabel('Volume (litres)').fill(String(volumeLitres));
   await page.getByLabel('Vehicle registration').fill(vehicleRef);
   await page.getByLabel('Driver name').fill('E2E Driver');
-  await page.getByLabel('Synthetic driver ID reference').fill('SYN-ID-123');
-  await page.getByLabel('Synthetic driver licence reference').fill('SYN-LIC-456');
+  await page.getByLabel('Driver number').fill('SYN-ID-123');
+  await page.getByLabel('Driver licence').fill('SYN-LIC-456');
   await page.getByLabel('Collection window starts').fill(start);
   await page.getByLabel('Collection window ends').fill(end);
 
