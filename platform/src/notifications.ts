@@ -32,7 +32,8 @@ export type EmailTransport =
   | { kind: 'disabled' }
   | { kind: 'dry-run' }
   | { kind: 'graph'; tenantId: string; clientId: string; clientSecret: string; sender: string }
-  | { kind: 'sendgrid'; apiKey: string; sender: string };
+  | { kind: 'sendgrid'; apiKey: string; sender: string }
+  | { kind: 'brevo'; apiKey: string; sender: string };
 export type WhatsAppTransport =
   | { kind: 'disabled' }
   | { kind: 'dry-run' }
@@ -129,8 +130,8 @@ export function renderNotification(job: ClaimedJob) {
 
 function transportName(env: NodeJS.ProcessEnv, key: string) {
   const value = (env[key] ?? 'disabled').trim().toLowerCase();
-  if (!['disabled', 'dry-run', 'graph', 'cloud', 'twilio', 'sendgrid'].includes(value)) {
-    throw new Error(`${key} must be one of disabled, dry-run, graph, cloud, twilio or sendgrid.`);
+  if (!['disabled', 'dry-run', 'graph', 'cloud', 'twilio', 'sendgrid', 'brevo'].includes(value)) {
+    throw new Error(`${key} must be one of disabled, dry-run, graph, cloud, twilio, sendgrid or brevo.`);
   }
   return value;
 }
@@ -143,8 +144,8 @@ function required(env: NodeJS.ProcessEnv, name: string) {
 
 export function parseEmailTransport(env: NodeJS.ProcessEnv): EmailTransport {
   const email = transportName(env, 'MOIL_EMAIL_TRANSPORT');
-  if (!['disabled', 'dry-run', 'graph', 'sendgrid'].includes(email)) {
-    throw new Error('MOIL_EMAIL_TRANSPORT must be one of disabled, dry-run, graph or sendgrid.');
+  if (!['disabled', 'dry-run', 'graph', 'sendgrid', 'brevo'].includes(email)) {
+    throw new Error('MOIL_EMAIL_TRANSPORT must be one of disabled, dry-run, graph, sendgrid or brevo.');
   }
   if (email === 'graph') {
     return { kind: 'graph', tenantId: required(env, 'MOIL_GRAPH_TENANT_ID'),
@@ -155,6 +156,10 @@ export function parseEmailTransport(env: NodeJS.ProcessEnv): EmailTransport {
   if (email === 'sendgrid') {
     return { kind: 'sendgrid', apiKey: required(env, 'MOIL_SENDGRID_API_KEY'),
       sender: required(env, 'MOIL_SENDGRID_FROM') };
+  }
+  if (email === 'brevo') {
+    return { kind: 'brevo', apiKey: required(env, 'MOIL_BREVO_API_KEY'),
+      sender: required(env, 'MOIL_BREVO_FROM') };
   }
   return { kind: email as 'disabled' | 'dry-run' };
 }
@@ -211,6 +216,21 @@ async function graphToken(config: Extract<EmailTransport, { kind: 'graph' }>, fe
 
 export async function sendEmail(config: TransportConfig, message: { to: string; subject: string; text: string },
     fetchImpl: FetchLike = fetch) {
+  if (config.email.kind === 'brevo') {
+    const response = await fetchImpl('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': config.email.apiKey, 'Content-Type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        sender: { email: config.email.sender },
+        to: [{ email: message.to }],
+        subject: message.subject,
+        textContent: message.text,
+      }),
+    });
+    if (!response.ok) throw new Error(`Brevo send failed with status ${response.status}.`);
+    const payload = await response.json().catch(() => ({})) as { messageId?: string };
+    return { id: payload.messageId ?? `brevo-${Date.now()}` };
+  }
   if (config.email.kind === 'sendgrid') {
     const response = await fetchImpl('https://api.sendgrid.com/v3/mail/send', {
       method: 'POST',

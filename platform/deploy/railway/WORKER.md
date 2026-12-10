@@ -65,6 +65,7 @@ context after verification.
    | --- | --- | --- |
    | Email | `graph` | `MOIL_GRAPH_TENANT_ID`, `MOIL_GRAPH_CLIENT_ID`, `MOIL_GRAPH_CLIENT_SECRET`, `MOIL_GRAPH_SENDER` |
    | Email | `sendgrid` | `MOIL_SENDGRID_API_KEY`, `MOIL_SENDGRID_FROM` |
+   | Email | `brevo` | `MOIL_BREVO_API_KEY`, `MOIL_BREVO_FROM` (sender must be verified in Brevo; API keys are IP-allowlisted in Brevo security settings) |
    | WhatsApp | `cloud` (Meta) | `MOIL_WHATSAPP_TOKEN`, `MOIL_WHATSAPP_PHONE_NUMBER_ID` |
    | WhatsApp | `twilio` | `MOIL_TWILIO_ACCOUNT_SID`, `MOIL_TWILIO_AUTH_TOKEN`, `MOIL_TWILIO_WHATSAPP_FROM` |
    | SMS | `twilio` | `MOIL_TWILIO_ACCOUNT_SID`, `MOIL_TWILIO_AUTH_TOKEN`, `MOIL_TWILIO_SMS_FROM` |

@@ -351,3 +351,32 @@ test('dry-run ticket.code_issued simulates without a codeKey and without sending
     globalThis.fetch = original;
   }
 });
+
+test('brevo transport config requires its credentials', () => {
+  assert.throws(() => parseTransportConfig({ MOIL_EMAIL_TRANSPORT: 'brevo' }), /MOIL_BREVO_API_KEY/);
+  const config = parseTransportConfig({ MOIL_EMAIL_TRANSPORT: 'brevo', MOIL_BREVO_API_KEY: 'xkeysib-test',
+    MOIL_BREVO_FROM: 'ops@example.test' });
+  assert.deepEqual(config.email, { kind: 'brevo', apiKey: 'xkeysib-test', sender: 'ops@example.test' });
+});
+
+test('email is sent through Brevo with the api key and recorded by message id', async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return { ok: true, status: 201, headers: new Map(), json: async () => ({ messageId: '<brevo-1@smtp>' }) };
+  };
+  try {
+    const config = parseTransportConfig({ MOIL_EMAIL_TRANSPORT: 'brevo', MOIL_BREVO_API_KEY: 'xkeysib-test',
+      MOIL_BREVO_FROM: 'ops@example.test' });
+    const db = fakeDb([job({ delivery_id: '10', channel: 'email' })]);
+    const summary = await runNotificationWorker({ db, config });
+    assert.deepEqual(summary, { claimed: 1, sent: 1, simulated: 0, skipped: 0, failed: 0 });
+    assert.equal(calls[0].url, 'https://api.brevo.com/v3/smtp/email');
+    assert.equal(calls[0].init.headers['api-key'], 'xkeysib-test');
+    assert.match(calls[0].init.body, /ops@example\.test/);
+    assert.equal(db.finished[0].providerId, '<brevo-1@smtp>');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
