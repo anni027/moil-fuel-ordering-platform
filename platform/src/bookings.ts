@@ -470,7 +470,7 @@ export function registerBookings(api: FastifyInstance, site: Site & { dualCredit
       // Share the booking lock so a concurrent rotation cannot hand back a stale code.
       await db.query('SELECT pg_advisory_xact_lock_shared(3445724,hashtext($1))', [orgId]);
       const { rows: [ticket] } = await db.query<StoredTicket>(`SELECT ${ticketColumns} ${ticketTables}
-        WHERE t.id = $1 AND t.org_id = $2 AND t.created_by = $3 FOR SHARE OF t`,
+        WHERE t.id = $1 AND t.org_id = $2 AND t.created_by = $3`,
       [req.params.id, orgId, actor.id]);
       if (!ticket) throw missing();
       if (ticket.status === 'cancelled') return { data: { status: 'cancelled' } };
