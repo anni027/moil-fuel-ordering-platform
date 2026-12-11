@@ -48,13 +48,15 @@ async function deliverCredential(kind: 'invitation' | 'reset', identifier: strin
   const origin = (process.env.MOIL_ORIGIN ?? '').replace(/\/+$/, '');
   const subject = kind === 'invitation' ? 'Your MOIL portal invitation' : 'Your MOIL password reset';
   const text = kind === 'invitation'
-    ? `You have been invited to the MOIL portal.\n\nOpen ${origin} and choose "Have an invitation?", then paste this one-time token:\n\n${token}\n\nIt can be used once and expires soon.`
+    ? `You have been invited to the MOIL portal.\n\nOpen ${origin} and choose "Accept an invitation", then paste this one-time token:\n\n${token}\n\nIt can be used once and expires soon.`
     : `A password reset was requested for your MOIL account.\n\nOpen ${origin} and choose "Reset password", then paste this one-time token:\n\n${token}\n\nIf you did not request it, ignore this email.`;
   try {
     await sendEmail({ email: transport, whatsapp: { kind: 'disabled' }, sms: { kind: 'disabled' } },
       { to: identifier, subject, text });
     return { emailed: true };
-  } catch {
+  } catch (error) {
+    console.error(JSON.stringify({ event: 'credential_email_failed', kind,
+      message: error instanceof Error ? error.message : String(error) }));
     return { emailed: false };
   }
 }
