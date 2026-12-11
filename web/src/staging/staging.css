@@ -105,6 +105,9 @@
 .staging-signature { display: block; width: min(100%, 32rem); height: 145px; border: 1px solid #cfcfe0; border-radius: 9px; touch-action: none; color: var(--navy); background: var(--bg); cursor: crosshair; }
 .staging-signature:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
 .staging-signature[aria-disabled='true'] { cursor: not-allowed; }
+@media (pointer: coarse) {
+  .staging-signature { height: 230px; }
+}
 .staging-discard { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
 .staging-discard summary { cursor: pointer; font-weight: 600; width: fit-content; }
 .staging .tablewrap { max-width: 100%; }
