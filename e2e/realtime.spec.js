@@ -59,7 +59,12 @@ async function bookTicket(page, station, volumeLitres, vehicleRef) {
   await expect(receipt).toBeVisible({ timeout: 30_000 });
   const ticketNo = (await receipt.locator('strong').innerText()).trim();
   expect(ticketNo).toMatch(/^TKT-/);
-  return { ticketNo, createdAt };
+  // Resolve the ticket id so the audit assertion can look for this booking's own
+  // entity instead of a row-count delta (counts race the baseline snapshot).
+  const list = await page.request.get('/api/v1/tickets');
+  const rows = (await list.json()).data ?? [];
+  const ticketId = rows.find((row) => row.ticketNo === ticketNo)?.id;
+  return { ticketNo, createdAt, ticketId };
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -106,7 +111,6 @@ test('customer bookings reach the station queue and admin audit log without a ma
     await adminPage.getByRole('button', { name: 'Realtime overview', exact: true }).click();
     await adminPage.getByRole('tab', { name: 'Audit log', exact: true }).click();
     await expect(auditCard.getByText(/Loading audit events/)).toHaveCount(0, { timeout: 20_000 });
-    const auditBaseline = await auditCard.getByText('ticket.booked', { exact: true }).count();
 
     // 1) Customer books in the browser, with no reload on the other two screens.
     const first = await bookTicket(orgPage, site.station, 500, 'E2E-1001');
@@ -117,10 +121,13 @@ test('customer bookings reach the station queue and admin audit log without a ma
     await expect(stationPage.getByText(first.ticketNo, { exact: true })).toBeVisible({ timeout: REFRESH_BUDGET_MS });
     const stationLatencyMs = Date.now() - first.createdAt;
 
+    // Poll for this booking's own audit entity (shown truncated in the table), not a
+    // row-count delta: a count baseline races the booking commit on a slow server.
+    expect(first.ticketId, 'first ticket id resolved').toBeTruthy();
     await expect.poll(
-      () => auditCard.getByText('ticket.booked', { exact: true }).count(),
+      () => auditCard.getByText(`${first.ticketId.slice(0, 8)}…`).count(),
       { timeout: REFRESH_BUDGET_MS, intervals: [500, 1_000, 2_000] },
-    ).toBeGreaterThan(auditBaseline);
+    ).toBeGreaterThan(0);
     const adminLatencyMs = Date.now() - first.createdAt;
 
     console.log(`[realtime] first booking ${first.ticketNo}: station queue ${stationLatencyMs} ms, admin audit ${adminLatencyMs} ms`);
@@ -132,7 +139,6 @@ test('customer bookings reach the station queue and admin audit log without a ma
     await adminPage.getByRole('button', { name: 'Realtime overview', exact: true }).click();
     await adminPage.getByRole('tab', { name: 'Audit log', exact: true }).click();
     await expect(auditCard.getByText(/Loading audit events/)).toHaveCount(0, { timeout: 20_000 });
-    const secondBaseline = await auditCard.getByText('ticket.booked', { exact: true }).count();
 
     const second = await bookTicket(orgPage, site.station, 250, 'E2E-1002');
     expect(second.ticketNo).not.toBe(first.ticketNo);
@@ -141,10 +147,11 @@ test('customer bookings reach the station queue and admin audit log without a ma
     await expect(stationPage.getByText(second.ticketNo, { exact: true })).toBeVisible({ timeout: REFRESH_BUDGET_MS });
     const secondStationLatencyMs = Date.now() - second.createdAt;
 
+    expect(second.ticketId, 'second ticket id resolved').toBeTruthy();
     await expect.poll(
-      () => auditCard.getByText('ticket.booked', { exact: true }).count(),
+      () => auditCard.getByText(`${second.ticketId.slice(0, 8)}…`).count(),
       { timeout: REFRESH_BUDGET_MS, intervals: [500, 1_000, 2_000] },
-    ).toBeGreaterThan(secondBaseline);
+    ).toBeGreaterThan(0);
     const secondAdminLatencyMs = Date.now() - second.createdAt;
 
     console.log(`[realtime] second booking ${second.ticketNo}: station queue ${secondStationLatencyMs} ms, admin audit ${secondAdminLatencyMs} ms`);
