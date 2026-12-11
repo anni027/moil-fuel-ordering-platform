@@ -2,18 +2,29 @@
 // - mfa/setup must reuse a pending secret so reloading the screen never invalidates a scanned QR
 // - a correct-but-reused code must be reported as replay, not counted as a failed attempt
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
-import { initDb } from '../server/bootstrap.js';
-import { mfaSetup, mfaEnable, mfaVerify } from '../server/auth.js';
-import { newTotpSecret, totpAt } from '../server/crypto.js';
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'moil-totp-test-'));
+Object.assign(process.env, {
+  NODE_ENV: 'test',
+  DATA_DIR: path.join(root, 'data'),
+  BACKUP_DIR: path.join(root, 'backup'),
+  DEV_KEY_DIR: path.join(root, 'keys'),
+});
+
+const { initDb } = await import('../server/bootstrap.js');
+const { mfaSetup, mfaEnable, mfaVerify } = await import('../server/auth.js');
+const { totpAt } = await import('../server/crypto.js');
+const { seedDemo } = await import('../server/seed.js');
 
 const stepNow = () => Math.floor(Date.now() / 30000);
-const actor = { userId: 'USR-ADMIN01', email: 'admin@moilzambia.com', role: 'admin', ip: '127.0.0.1' };
 
-function fixture() {
-  process.env.DATA_DIR = process.env.DATA_DIR || os.tmpdir() + `/moil-totp-test-${process.pid}`;
+async function fixture() {
   const { db, raw } = initDb();
+  await seedDemo(db, raw);
   db.prepare("UPDATE users SET totp_enabled = 0, totp_secret_enc = NULL, totp_last_step = 0 WHERE id = 'USR-ADMIN01'").run();
   db.prepare("INSERT OR REPLACE INTO sessions(id,user_id,created_at,last_seen_at,mfa_ok,mfa_fails) VALUES('SES-TEST','USR-ADMIN01',datetime('now'),datetime('now'),0,0)").run();
   const fails = () => db.prepare("SELECT mfa_fails FROM sessions WHERE id = 'SES-TEST'").get().mfa_fails;
@@ -24,8 +35,12 @@ function fixture() {
   return { db, raw, req, fails, reload: () => { req.user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id); } };
 }
 
+test.after(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('reloading the setup screen keeps the same secret and QR', async (t) => {
-  const { db, raw, req, reload } = fixture();
+  const { db, raw, req, reload } = await fixture();
   t.after(() => raw.close());
   const first = await mfaSetup(db, req);
   reload(); // a page reload is a new HTTP request, which reloads the user row
@@ -35,7 +50,7 @@ test('reloading the setup screen keeps the same secret and QR', async (t) => {
 });
 
 test('a reused code is reported as replay and does not count toward lockout', async (t) => {
-  const { db, raw, req, fails, reload } = fixture();
+  const { db, raw, req, fails, reload } = await fixture();
   t.after(() => raw.close());
   const { secret } = await mfaSetup(db, req);
   reload();
@@ -55,7 +70,7 @@ test('a reused code is reported as replay and does not count toward lockout', as
 });
 
 test('a code accepted from the skew window cannot be used a second time', async (t) => {
-  const { db, raw, req, reload } = fixture();
+  const { db, raw, req, reload } = await fixture();
   t.after(() => raw.close());
   const { secret } = await mfaSetup(db, req);
   reload();

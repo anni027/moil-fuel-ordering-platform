@@ -679,14 +679,28 @@ test('foundation flows against PostgreSQL', async (t) => {
       await request('POST', statementPath, { cookie: orgSession, expected: 403, payload: statementBody });
 
       // The outbox worker claims delivery jobs and operators can inspect attempts.
-      const claimed = await transaction(db, async (client) => (await client.query(
-        'SELECT * FROM moil.claim_notification_jobs(10)')).rows);
+      const claimed = [];
+      for (;;) {
+        const batch = await transaction(db, async (client) => (await client.query(
+          'SELECT * FROM moil.claim_notification_jobs(100)')).rows);
+        if (!batch.length) break;
+        claimed.push(...batch);
+        await transaction(db, async (client) => {
+          for (const row of batch) {
+            await client.query('SELECT moil.finish_notification_job($1, $2, $3, $4)',
+              [row.delivery_id, 'skipped', 'integration_test', null]);
+          }
+        });
+      }
+
       assert.ok(claimed.length > 0, 'expected queued notification deliveries');
-      await transaction(db, async (client) => client.query(
-        'SELECT moil.finish_notification_job($1, $2, $3, $4)',
-        [claimed[0].delivery_id, 'skipped', 'integration_test', null]));
+      assert.ok(claimed.some((row) => row.event === 'payment.verified' && row.recipient), 'non-ticket org notice claimed');
+      assert.ok(claimed.some((row) => row.event === 'station.reconciliation_variance' && row.recipient), 'non-ticket operator notice claimed');
+
+
+
       const deliveries = data(await request('GET', '/admin/notification-deliveries', { cookie: adminSession }));
-      assert.ok(deliveries.some((row) => row.id === Number(claimed[0].delivery_id)));
+      assert.ok(deliveries.some((row) => row.id === Number(claimed.at(-1).delivery_id)));
       await request('GET', '/admin/notification-deliveries', { cookie: orgSession, expected: 403 });
     }
   });

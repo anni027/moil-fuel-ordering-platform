@@ -45,7 +45,7 @@ async function deliverCredential(kind: 'invitation' | 'reset', identifier: strin
     return { emailed: false };
   }
   if (transport.kind === 'disabled' || transport.kind === 'dry-run') return { emailed: false };
-  const origin = (process.env.MOIL_ORIGIN ?? '').replace(/\/+$/, '');
+  const origin = (process.env.MOIL_ORIGIN ?? `http://127.0.0.1:${process.env.MOIL_PORT ?? 8081}`).replace(/\/+$/, '');
   const subject = kind === 'invitation' ? 'Your MOIL portal invitation' : 'Your MOIL password reset';
   const text = kind === 'invitation'
     ? `You have been invited to the MOIL portal.\n\nOpen ${origin} and choose "Accept an invitation", then paste this one-time token:\n\n${token}\n\nIt can be used once and expires soon.`

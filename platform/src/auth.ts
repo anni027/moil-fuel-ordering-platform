@@ -120,7 +120,7 @@ export function registerAuth(api: FastifyInstance, site: Site, secure: boolean) 
         WHERE r.token_hash = $1 AND r.expires_at > statement_timestamp() AND u.status = 'active' FOR UPDATE OF u`, [hash]);
       if (!user) throw invalidReset();
       let step: number | null = null;
-      if (user.mfa_secret || requiresMfa(user.role)) {
+      if (requiresMfa(user.role) || (process.env.MOIL_DEMO_NO_MFA !== '1' && user.mfa_secret)) {
         if (!user.mfa_secret || !code) throw invalidMfa();
         step = mfaStep(decryptMfa(site.authKey, user.id, user.mfa_secret), code);
         if (step === null || step <= Number(user.mfa_last_step)) throw invalidMfa();
@@ -178,8 +178,9 @@ export function registerAuth(api: FastifyInstance, site: Site, secure: boolean) 
       const result = await db.query(`UPDATE moil.invitations SET accepted_at = now(), pending_mfa_secret = NULL
         WHERE user_id = $1 AND expires_at > statement_timestamp()`, [invite.id]);
       if (result.rowCount !== 1) throw invalidInvitation();
-      const mfaSecret = step !== null ? invite.pending_mfa_secret : createMfaSecret();
-      const mfaLastStep = step !== null ? step : 0;
+      const needsSqlMfa = ['super_admin', 'admin', 'station_manager', 'org_admin'].includes(invite.role);
+      const mfaSecret = step !== null ? invite.pending_mfa_secret : needsSqlMfa ? encryptMfa(site.authKey, invite.id, createMfaSecret()) : null;
+      const mfaLastStep = step !== null ? step : (needsSqlMfa ? 0 : null);
       await db.query(`UPDATE moil.users SET status = 'active', password_hash = $2, mfa_secret = $3,
         mfa_last_step = $4, verified_at = now() WHERE id = $1`,
         [invite.id, passwordHash, mfaSecret, mfaLastStep]);
