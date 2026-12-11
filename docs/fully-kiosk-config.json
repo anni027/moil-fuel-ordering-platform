@@ -1,0 +1,10 @@
+{
+  "startUrl": "https://frontend-production-25159472.up.railway.app",
+  "kioskMode": true,
+  "allowOtherBrowsing": false,
+  "screenOrientation": "landscape",
+  "keepScreenOn": true,
+  "autoReload": true,
+  "fullscreen": true,
+  "enableMotionDetector": true
+}

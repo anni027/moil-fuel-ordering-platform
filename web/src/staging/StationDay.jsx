@@ -12,6 +12,12 @@ const stationName = (s) => `${s.name} (${s.code}) — ${s.province}`;
 export default function StationDay({ onSessionExpired }) {
   const [stationId, setStationId] = useState('');
   const [locked, setLocked] = useState(false);
+  // A manager assigned to a single station lands straight on its queue.
+  const assigned = useData('/stations', onSessionExpired);
+  useEffect(() => {
+    const list = assigned.result?.data ?? [];
+    if (!stationId && list.length === 1) setStationId(list[0].id);
+  }, [assigned.result, stationId]);
   return <div className="grid staging-workspace">
     <Message tone="warn"><strong>Staging only.</strong> Use synthetic data and evidence. Nothing in this workspace authorises dispensing real fuel.</Message>
     <Card title="Assigned stations">
