@@ -112,11 +112,12 @@ export function EmailLog() {
   const [view, setView] = useState(null); const [busy, run] = useAction();
   if (error) return <Err error={error} retry={reload} />; if (!data) return <Loading />;
   const tone = { sent: 'ok', pending: 'info', failed: 'bad' };
-  const emailLive = data.driver === 'graph'; const waLive = data.whatsappDriver === 'cloud';
+  const providerLabel = { graph: 'Microsoft 365', brevo: 'Brevo', sendgrid: 'SendGrid' }[data.driver];
+  const emailLive = Boolean(providerLabel); const waLive = data.whatsappDriver === 'cloud';
   return (
     <>
       <div className="grid g2 mb">
-        <div className={`alert ${emailLive ? 'ok' : 'warn'}`} style={{ margin: 0 }}>{emailLive ? <>Email sending through <b>Microsoft 365</b> as <b>{data.sender}</b>.</> : <><b>Email test mode.</b> Messages are recorded here but not delivered. Set MS_* and MAIL_SENDER to go live.</>}</div>
+        <div className={`alert ${emailLive ? 'ok' : 'warn'}`} style={{ margin: 0 }}>{emailLive ? <>Email sending through <b>{providerLabel}</b> as <b>{data.sender}</b>.</> : <><b>Email test mode.</b> Messages are recorded here but not delivered. Set Microsoft 365, Brevo or SendGrid credentials and MAIL_SENDER to go live.</>}</div>
         <div className={`alert ${waLive ? 'ok' : 'warn'}`} style={{ margin: 0 }}>{waLive ? <>WhatsApp sending through the <b>Business Cloud API</b>.</> : <><b>WhatsApp test mode.</b> Messages are recorded here but not delivered. Set WHATSAPP_TOKEN and WHATSAPP_PHONE_ID to go live.</>}</div>
       </div>
       <div className="row mb mt wrap">

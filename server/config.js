@@ -63,9 +63,18 @@ export const config = {
       }
     : null,
   mail: {
-    driver: env.MAIL_DRIVER || (env.MS_TENANT_ID && env.MS_CLIENT_ID && env.MS_CLIENT_SECRET && env.MAIL_SENDER ? 'graph' : 'outbox'),
-    tenant: env.MS_TENANT_ID || '', clientId: env.MS_CLIENT_ID || '', clientSecret: env.MS_CLIENT_SECRET || '',
-    sender: env.MAIL_SENDER || '', adminCopy: env.MAIL_ADMIN_COPY || '',
+    driver: (() => {
+      const explicit = env.MAIL_DRIVER || env.MOIL_EMAIL_TRANSPORT || '';
+      if (explicit) return ['disabled', 'dry-run', 'outbox'].includes(explicit) ? 'outbox' : explicit;
+      const sender = env.MAIL_SENDER || env.BREVO_FROM || env.MOIL_BREVO_FROM || env.SENDGRID_FROM || env.MOIL_SENDGRID_FROM || env.MOIL_GRAPH_SENDER || '';
+      if ((env.MS_TENANT_ID || env.MOIL_GRAPH_TENANT_ID) && (env.MS_CLIENT_ID || env.MOIL_GRAPH_CLIENT_ID) && (env.MS_CLIENT_SECRET || env.MOIL_GRAPH_CLIENT_SECRET) && sender) return 'graph';
+      if ((env.BREVO_API_KEY || env.MOIL_BREVO_API_KEY) && sender) return 'brevo';
+      if ((env.SENDGRID_API_KEY || env.MOIL_SENDGRID_API_KEY) && sender) return 'sendgrid';
+      return 'outbox';
+    })(),
+    tenant: env.MS_TENANT_ID || env.MOIL_GRAPH_TENANT_ID || '', clientId: env.MS_CLIENT_ID || env.MOIL_GRAPH_CLIENT_ID || '', clientSecret: env.MS_CLIENT_SECRET || env.MOIL_GRAPH_CLIENT_SECRET || '',
+    brevoKey: env.BREVO_API_KEY || env.MOIL_BREVO_API_KEY || '', sendgridKey: env.SENDGRID_API_KEY || env.MOIL_SENDGRID_API_KEY || '',
+    sender: env.MAIL_SENDER || env.BREVO_FROM || env.MOIL_BREVO_FROM || env.SENDGRID_FROM || env.MOIL_SENDGRID_FROM || env.MOIL_GRAPH_SENDER || '', adminCopy: env.MAIL_ADMIN_COPY || '',
   },
   // WhatsApp Business Cloud API. When unset, messages are recorded in the outbox (demo) but not delivered.
   whatsapp: {

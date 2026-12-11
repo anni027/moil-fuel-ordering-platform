@@ -680,8 +680,10 @@ test('foundation flows against PostgreSQL', async (t) => {
 
       // The outbox worker claims delivery jobs and operators can inspect attempts.
       const claimed = await transaction(db, async (client) => (await client.query(
-        'SELECT * FROM moil.claim_notification_jobs(10)')).rows);
+        'SELECT * FROM moil.claim_notification_jobs(100)')).rows);
       assert.ok(claimed.length > 0, 'expected queued notification deliveries');
+      assert.ok(claimed.some((row) => row.event === 'payment.verified' && row.recipient), 'non-ticket org notice claimed');
+      assert.ok(claimed.some((row) => row.event === 'station.reconciliation_variance' && row.recipient), 'non-ticket operator notice claimed');
       await transaction(db, async (client) => client.query(
         'SELECT moil.finish_notification_job($1, $2, $3, $4)',
         [claimed[0].delivery_id, 'skipped', 'integration_test', null]));

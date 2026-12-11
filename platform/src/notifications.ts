@@ -389,7 +389,7 @@ export async function runNotificationWorker(input: {
 
 export function startNotificationLoop(input: {
   db: Queryable; config: TransportConfig; intervalMs?: number; limit?: number; dryRun?: boolean;
-  log?: Pick<Console, 'error' | 'warn'>;
+  codeKey?: Buffer | null; log?: Pick<Console, 'error' | 'warn'>;
 }) {
   const log = input.log ?? console;
   const intervalMs = input.intervalMs ?? 30_000;
@@ -403,7 +403,7 @@ export function startNotificationLoop(input: {
   const tick = async () => {
     if (paused) return;
     try {
-      await runNotificationWorker({ db: input.db, config: input.config, limit: input.limit, dryRun: input.dryRun, log });
+      await runNotificationWorker({ db: input.db, config: input.config, limit: input.limit, dryRun: input.dryRun, codeKey: input.codeKey, log });
     } catch (error) {
       log.error?.('Notification worker batch failed.');
     }

@@ -157,3 +157,58 @@ test('live stream: requires sign-in', async () => {
   assert.equal(anon.status, 401);
   await anon.body?.cancel();
 });
+
+test('completion email: Brevo and SendGrid drivers send HTML and attachments and handle permanent errors', async () => {
+  const { config } = await import('../server/config.js');
+  const { processOutbox, enqueueCompletion } = await import('../server/services/outbox.js');
+  const saved = { ...config.mail }; const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).includes('api.brevo.com') && !String(url).includes('api.sendgrid.com')) return realFetch(url, init);
+    calls.push({ url: String(url), init });
+    if (String(url).includes('api.brevo.com')) return new Response(JSON.stringify({ messageId: '<brevo-proto@moil>' }), { status: 201, headers: { 'content-type': 'application/json' } });
+    return new Response(null, { status: 202, headers: { 'x-message-id': 'sg-proto-1' } });
+  };
+  try {
+    Object.assign(config.mail, { driver: 'brevo', brevoKey: 'xkeysib-proto', sender: 'orders@moil.test' });
+    const o1 = await newVerified(1000);
+    await post(stnNdl, proofForm({ orderNo: o1.id, token: o1.token }));
+    await stnNdl.post('/station/confirm', { orderNo: o1.id, token: o1.token });
+    enqueueCompletion(S.db, o1.id);
+    await processOutbox(S.db, new Date());
+    const brevoCall = calls.find((c) => c.url.includes('api.brevo.com') && /completed/i.test(JSON.parse(c.init.body).subject));
+    assert.ok(brevoCall, 'Brevo API called');
+    assert.equal(brevoCall.init.headers['api-key'], 'xkeysib-proto');
+    const brevoBody = JSON.parse(brevoCall.init.body);
+    assert.equal(brevoBody.sender.email, 'orders@moil.test');
+    assert.ok(brevoBody.attachment.some((a) => /\.pdf$/i.test(a.name)));
+    assert.equal(S.raw.prepare("SELECT status, provider FROM email_outbox WHERE ref = ? AND kind = 'order_completed' AND channel = 'email'").get(o1.id).provider, 'brevo');
+
+    Object.assign(config.mail, { driver: 'sendgrid', sendgridKey: 'SG.proto', sender: 'orders@moil.test' });
+    const o2 = await newVerified(1000);
+    await post(stnNdl, proofForm({ orderNo: o2.id, token: o2.token }));
+    await stnNdl.post('/station/confirm', { orderNo: o2.id, token: o2.token });
+    enqueueCompletion(S.db, o2.id);
+    await processOutbox(S.db, new Date());
+    const sgCall = calls.find((c) => c.url.includes('api.sendgrid.com') && /completed/i.test(JSON.parse(c.init.body).subject));
+    assert.ok(sgCall, 'SendGrid API called');
+    assert.equal(sgCall.init.headers.authorization, 'Bearer SG.proto');
+    const sgBody = JSON.parse(sgCall.init.body);
+    assert.equal(sgBody.from.email, 'orders@moil.test');
+    assert.ok(sgBody.attachments.some((a) => a.disposition === 'inline' && a.content_id));
+    assert.equal(S.raw.prepare("SELECT status, provider FROM email_outbox WHERE ref = ? AND kind = 'order_completed' AND channel = 'email'").get(o2.id).provider, 'sendgrid');
+
+    Object.assign(config.mail, { driver: 'brevo', brevoKey: 'bad-key', sender: 'orders@moil.test' });
+    globalThis.fetch = async (url, init) => String(url).includes('api.brevo.com')
+      ? new Response(JSON.stringify({ message: 'Key not found' }), { status: 401, headers: { 'content-type': 'application/json' } })
+      : realFetch(url, init);
+    const o3 = await newVerified(1000);
+    await post(stnNdl, proofForm({ orderNo: o3.id, token: o3.token }));
+    await stnNdl.post('/station/confirm', { orderNo: o3.id, token: o3.token });
+    enqueueCompletion(S.db, o3.id);
+    await processOutbox(S.db, new Date());
+    const failed = S.raw.prepare("SELECT status, last_error FROM email_outbox WHERE ref = ? AND kind = 'order_completed' AND channel = 'email'").get(o3.id);
+    assert.equal(failed.status, 'failed');
+    assert.match(failed.last_error, /401/);
+  } finally { Object.assign(config.mail, saved); globalThis.fetch = realFetch; }
+});

@@ -53,7 +53,7 @@ if (loop) {
       ? startRedisNotificationScheduler({ redisUrl, intervalMs, log, poll: async (signal) => {
           if (!paused && !signal.aborted) await runNotificationWorker({ db: pool, config, limit, dryRun, codeKey, log });
         } })
-      : startNotificationLoop({ db: pool, config, intervalMs, limit, dryRun, log });
+      : startNotificationLoop({ db: pool, config, intervalMs, limit, dryRun, codeKey, log });
   } catch {
     console.error('Notification worker scheduler configuration is invalid.');
     await pool.end();

@@ -380,3 +380,27 @@ test('email is sent through Brevo with the api key and recorded by message id', 
     globalThis.fetch = original;
   }
 });
+
+test('the notification loop forwards codeKey so ticket.code_issued is unsealed in local mode', async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return { ok: true, status: 201, headers: new Map(), json: async () => ({ messageId: '<brevo-loop@smtp>' }) };
+  };
+  try {
+    const key = Buffer.alloc(32, 9);
+    const codeJob = job({ delivery_id: '11', event: 'ticket.code_issued', channel: 'email' });
+    const sealedJob = { ...codeJob, code_seal: sealCode(key, codeJob.entity_id, 1, '778899'), code_generation: 1 };
+    const db = fakeDb([sealedJob]);
+    const config = parseTransportConfig({ MOIL_EMAIL_TRANSPORT: 'brevo', MOIL_BREVO_API_KEY: 'xkeysib-test',
+      MOIL_BREVO_FROM: 'ops@example.test' });
+    const loop = startNotificationLoop({ db, config, intervalMs: 50, codeKey: key });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    await loop.stop();
+    assert.equal(db.finished[0].status, 'sent');
+    assert.ok(calls[0].init.body.includes('778899'));
+  } finally {
+    globalThis.fetch = original;
+  }
+});
