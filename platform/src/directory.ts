@@ -254,6 +254,34 @@ export function registerDirectory(api: FastifyInstance, site: Site) {
     }, 10);
   });
 
+  // Move an existing Organisation Admin to another organisation (used when
+  // onboarding a new company under an admin who already exists).
+  api.patch<{ Params: Id; Body: { orgId: string } }>('/users/:id/organisation', {
+    schema: { params: idSchema, body: objectSchema({ orgId: uuid }, ['orgId']) },
+  }, async (req) => {
+    await throttle(site, 'user-status-ip', req.ip, 20, 60);
+    return asUser(site, req, async (db, actor) => {
+      requireOperator(actor);
+      const { orgId } = req.body;
+      await checkOrg(db, orgId);
+      const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string; identifier: string }>(`
+        SELECT role,org_id,status,identifier FROM moil.users WHERE id = $1 FOR UPDATE`, [req.params.id]);
+      if (!user || user.role !== 'org_admin') throw missing();
+      const current = { id: req.params.id, identifier: user.identifier, role: user.role, status: user.status };
+      if (user.org_id === orgId) return { data: { ...current, orgId } };
+      if (actor.role === 'admin') {
+        const installed = await db.query(
+          `SELECT 1 FROM moil.users WHERE org_id = $1 AND role = 'org_admin' AND id <> $2 LIMIT 1`, [orgId, req.params.id]);
+        if (installed.rowCount) throw new Problem(409, 'ORG_ADMIN_EXISTS', 'This organisation already has an administrator.');
+      }
+      await db.query('UPDATE moil.users SET org_id = $2 WHERE id = $1', [req.params.id, orgId]);
+      await db.query('DELETE FROM moil.sessions WHERE user_id = $1', [req.params.id]);
+      await audit(db, context(req, actor), 'user.organisation_changed', req.params.id,
+        { fromOrgId: user.org_id, toOrgId: orgId, role: user.role });
+      return { data: { ...current, orgId } };
+    }, 10);
+  });
+
   api.patch<{ Params: Id; Body: { stationId: string } }>('/users/:id/station', {
     schema: { params: idSchema, body: objectSchema({ stationId: uuid }) },
   }, async (req) => asUser(site, req, async (db, actor) => {
