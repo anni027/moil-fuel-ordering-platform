@@ -97,8 +97,8 @@ function draft(input: DraftInput) {
   const windowStart = new Date(input.windowStart);
   const windowEnd = new Date(input.windowEnd);
   const duration = windowEnd.getTime() - windowStart.getTime();
-  if (!Number.isFinite(duration) || duration < 60_000 || duration > 86_400_000) {
-    throw new Problem(422, 'WINDOW_INVALID', 'The collection window must be between one minute and 24 hours.');
+  if (!Number.isFinite(duration) || duration < 60_000 || duration > 259_200_000) {
+    throw new Problem(422, 'WINDOW_INVALID', 'The collection window must be between one minute and 72 hours (3 days).');
   }
   const vehicleRef = canonicalVehicle(input.vehicleRef);
   const driverName = canonicalName(input.driverName, 120);
