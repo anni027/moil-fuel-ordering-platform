@@ -231,8 +231,8 @@ export function registerDirectory(api: FastifyInstance, site: Site) {
     await throttle(site, 'user-status-ip', req.ip, 20, 60);
     return asUser(site, req, async (db, actor) => {
       if (!isOperator(actor.role) && actor.role !== 'org_admin') throw denied();
-      const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string; identifier: string }>(`
-        SELECT role,org_id,status,identifier FROM moil.users WHERE id = $1 AND ($2::uuid IS NULL OR org_id = $2) FOR UPDATE`,
+      const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string; identifier: string; password_hash: string | null }>(`
+        SELECT role,org_id,status,identifier,password_hash FROM moil.users WHERE id = $1 AND ($2::uuid IS NULL OR org_id = $2) FOR UPDATE`,
       [req.params.id, actor.orgId]);
       // Removal is suspension: history and audit attribution stay, sign-in and
       // existing sessions stop. Super admins and oneself are never removable.
@@ -243,10 +243,13 @@ export function registerDirectory(api: FastifyInstance, site: Site) {
       if (status === 'active' && user.status === 'invited') {
         throw new Problem(409, 'INVITATION_PENDING', 'This user has not activated their invitation yet.');
       }
-      if (user.status === status) return { data: { id: req.params.id, identifier: user.identifier, role: user.role, status } };
+      // A user suspended before ever activating has no password: reactivating
+      // them to 'active' would strand them, so restore 'invited' instead.
+      const target = status === 'active' && !user.password_hash ? 'invited' : status;
+      if (user.status === target) return { data: { id: req.params.id, identifier: user.identifier, role: user.role, status } };
       const { rows: [updated] } = await db.query<{ identifier: string; role: Role; status: string }>(`
         UPDATE moil.users SET status = $2 WHERE id = $1 RETURNING identifier, role, status`,
-      [req.params.id, status]);
+      [req.params.id, target]);
       if (status === 'suspended') await db.query('DELETE FROM moil.sessions WHERE user_id = $1', [req.params.id]);
       await audit(db, context(req, actor), status === 'suspended' ? 'user.suspended' : 'user.reactivated',
         req.params.id, { role: user.role });
