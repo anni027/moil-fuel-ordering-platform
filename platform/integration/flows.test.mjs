@@ -177,6 +177,36 @@ test('foundation flows against PostgreSQL', async (t) => {
   await request('GET', '/auth/me', { cookie: sessionB, expected: 401 });
   await request('GET', '/auth/me', { cookie: sessionC, expected: 401 });
 
+  // Suspension blocks sign-in and revokes sessions; reactivation restores both.
+  // An org_admin manages users in their own organisation, so the fleetA booker
+  // is suspended and reactivated with the org session: the admin role may only
+  // invite and suspend station managers and org admins.
+  const statusTarget = await invite(orgSession, { identifier: 'status-booker@example.test',
+    name: 'Status Booker', role: 'org_booker', orgId: fleetA.id });
+  const statusTargetTotp = await activate(statusTarget);
+  const statusTargetSession = await login(statusTarget.identifier, statusTargetTotp);
+  assert.equal(data(await request('GET', '/auth/me', { cookie: statusTargetSession })).id, statusTarget.id);
+  const suspendedTarget = data(await request('PATCH', `/users/${statusTarget.id}/status`,
+    { cookie: orgSession, payload: { status: 'suspended' } }));
+  assert.equal(suspendedTarget.id, statusTarget.id);
+  assert.equal(suspendedTarget.status, 'suspended');
+  await request('GET', '/auth/me', { cookie: statusTargetSession, expected: 401 });
+  await request('POST', '/auth/login', { payload: { identifier: statusTarget.identifier, password }, expected: 401 });
+  const reactivatedTarget = data(await request('PATCH', `/users/${statusTarget.id}/status`,
+    { cookie: orgSession, payload: { status: 'active' } }));
+  assert.equal(reactivatedTarget.status, 'active');
+  const restoredSession = await login(statusTarget.identifier, statusTargetTotp);
+  assert.equal(data(await request('GET', '/auth/me', { cookie: restoredSession })).id, statusTarget.id);
+  await request('PATCH', `/users/${admin.id}/status`,
+    { cookie: adminSession, payload: { status: 'suspended' }, expected: 404 });
+  const pendingStatusTarget = await invite(adminSession, { identifier: 'status-pending@example.test',
+    name: 'Status Pending', role: 'station_manager', stationIds: [lsk.id] });
+  const suspendedPending = data(await request('PATCH', `/users/${pendingStatusTarget.id}/status`,
+    { cookie: adminSession, payload: { status: 'suspended' } }));
+  assert.equal(suspendedPending.status, 'suspended');
+  await request('POST', '/auth/invitations/prepare',
+    { payload: { token: pendingStatusTarget.activationToken }, expected: 410 });
+
   async function tank(stationId, code) {
     return data(await request('POST', `/stations/${stationId}/tanks`, { cookie: adminSession,
       payload: { code, product: 'DIESEL', capacityMl: 70_000_000 }, expected: 201 }));
