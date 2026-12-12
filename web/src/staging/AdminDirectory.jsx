@@ -177,6 +177,7 @@ export function Users({ actor, onSessionExpired }) {
   const [token, setToken] = useState(null);
   const [renew, setRenew] = useState(null);
   const [reset, setReset] = useState(null);
+  const [remove, setRemove] = useState(null);
   const [reassign, setReassign] = useState(null);
   const allowedRoles = inviteRoles(actor.role);
   const invite = (fields, form) => write.submit(async () => {
@@ -210,9 +211,24 @@ export function Users({ actor, onSessionExpired }) {
     list.reload();
     return 'Station assignment updated.';
   });
-  const showingAction = Boolean(token || renew || reset || reassign);
+  const suspendUser = () => write.submit(async () => {
+    await request(byId('/users', remove.id), { method: 'PATCH', body: { status: 'suspended' } });
+    setRemove(null);
+    list.reload();
+    return `Removed ${remove.name}.`;
+  });
+  const reactivateUser = (u) => write.submit(async () => {
+    await request(byId('/users', u.id), { method: 'PATCH', body: { status: 'active' } });
+    list.reload();
+    return `Reactivated ${u.name}.`;
+  });
+  const showingAction = Boolean(token || renew || reset || remove || reassign);
+  const canManage = (u) => u.id !== actor.id && u.role !== 'super_admin' && allowedRoles.includes(u.role)
+    && (!team || u.role !== 'org_admin');
   const canReset = (u) => u.status === 'active' && u.id !== actor.id && allowedRoles.includes(u.role)
     && (!team || u.role !== 'org_admin');
+  const canRemove = (u) => (u.status === 'active' || u.status === 'invited') && canManage(u);
+  const canReactivate = (u) => u.status === 'suspended' && canManage(u);
 
   return <>
     {token && <Card title={token.resetToken ? 'Password reset token' : 'Invitation token'}>
@@ -228,7 +244,7 @@ export function Users({ actor, onSessionExpired }) {
       {(rows) => <Table rows={rows} cols={[
         { h: 'Name', f: (u) => u.name }, { h: 'Sign-in identifier', f: (u) => u.identifier },
         { h: 'Role', f: (u) => roleLabels[u.role] ?? u.role },
-        { h: 'Status', f: (u) => <Chip tone={u.status === 'active' ? 'ok' : 'info'}>{u.status}</Chip> },
+        { h: 'Status', f: (u) => <Chip tone={u.status === 'active' ? 'ok' : u.status === 'suspended' ? 'bad' : 'info'}>{u.status}</Chip> },
         { h: 'Invitation', f: (u) => u.status === 'invited' && allowedRoles.includes(u.role)
           ? <button type="button" className="btn ghost sm" disabled={showingAction || write.busy} onClick={() => setRenew(u)}
              aria-label={`Replace invitation for ${u.name}`}>Replace invitation</button> : '—' },
@@ -237,6 +253,10 @@ export function Users({ actor, onSessionExpired }) {
             onClick={() => setReset(u)} aria-label={`Reset password for ${u.name}`}>Reset password</button>}
           {!team && u.role === 'station_manager' && <button type="button" className="btn ghost sm" disabled={showingAction || write.busy}
             onClick={() => setReassign(u)} aria-label={`Change station for ${u.name}`}>Change station</button>}
+          {canRemove(u) && <button type="button" className="btn ghost sm" disabled={showingAction || write.busy}
+            onClick={() => setRemove(u)} aria-label={`Remove ${u.name}`}>Remove</button>}
+          {canReactivate(u) && <button type="button" className="btn ghost sm" disabled={showingAction || write.busy}
+            onClick={() => reactivateUser(u)} aria-label={`Reactivate ${u.name}`}>Reactivate</button>}
         </div> },
       ]} />}
     </DirectoryCard>
@@ -254,6 +274,14 @@ export function Users({ actor, onSessionExpired }) {
       <div className="row wrap gap-s">
         <button type="button" className="btn" disabled={write.busy} onClick={issueReset}>Create reset token</button>
         <button type="button" className="btn ghost" disabled={write.busy} onClick={() => setReset(null)}>Back</button>
+      </div>
+    </Card>}
+    {remove && <Card title={`Remove ${remove.name}`}>
+      <p className="muted">They will not be able to sign in until reactivated. Their booking and audit history is kept.</p>
+      <WriteState write={write} />
+      <div className="row wrap gap-s">
+        <button type="button" className="btn" disabled={write.busy} onClick={suspendUser}>Remove user</button>
+        <button type="button" className="btn ghost" disabled={write.busy} onClick={() => setRemove(null)}>Back</button>
       </div>
     </Card>}
     {reassign && <Card title={`Change station for ${reassign.name}`}>
