@@ -10,7 +10,7 @@ import { dirname, resolve } from 'node:path';
 export const DEFAULT_BASE_URL = 'https://frontend-production-25159472.up.railway.app';
 export const statePath = resolve('.qa/e2e-state.json');
 
-const ORG = { legalName: 'E2E Fuels Ltd', tpin: '9999999991', sector: 'Logistics', province: 'Lusaka' };
+const ORG = { legalName: 'E2E Fuels Ltd', tpin: '9999999991', sector: 'Logistics', province: 'Lusaka', email: 'ops@example.test', phone: '+260971234567' };
 const STATION = { code: 'E2E-01', name: 'E2E Lusaka Depot', province: 'Lusaka' };
 const RATE = { product: 'DIESEL', unitPriceCents: 150, vatBp: 0, vatMode: 'inclusive' };
 const CREDIT = { moneyCents: 50_000_000, volumeMl: 50_000_000, reason: 'Automated staging browser test credit' };

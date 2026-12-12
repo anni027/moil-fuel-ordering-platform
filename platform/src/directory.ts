@@ -10,13 +10,13 @@ import { parseEmailTransport, sendEmail } from './notifications.js';
 type Site = { db: Pool; authKey: Buffer };
 type Page = { after?: string };
 type Id = { id: string };
-type Organisation = { legalName: string; tpin: string; sector: string; province: string; whatsappOptIn?: boolean };
+type Organisation = { legalName: string; tpin: string; sector: string; province: string; email: string; phone: string; whatsappOptIn?: boolean };
 type Station = { code: string; name: string; province: string };
 type UserInvite = { identifier: string; name: string; role: Role; orgId?: string; stationIds?: string[] };
 
 const pageSchema = objectSchema({ after: uuid }, []);
 const idSchema = objectSchema({ id: uuid });
-const organisationColumns = 'id, legal_name AS "legalName", tpin, sector, province, whatsapp_opt_in_at AS "whatsappOptInAt"';
+const organisationColumns = 'id, legal_name AS "legalName", tpin, sector, province, email, phone, whatsapp_opt_in_at AS "whatsappOptInAt"';
 const stationColumns = 'id, code, name, province';
 const userColumns = `id, name, identifier, role, status, org_id AS "orgId",
   (SELECT a.station_id FROM moil.station_assignments a WHERE a.user_id = users.id) AS "stationId"`;
@@ -24,6 +24,22 @@ function noBlank(s: string) {
   const value = s.trim();
   if (!value) throw new Problem(422, 'VALIDATION_FAILED', 'Fields cannot be blank.');
   return value;
+}
+// Organisation contact details are mandatory and stored normalised: lowercase
+// email, phone in international format without spaces or hyphens.
+function orgEmail(value: string) {
+  const email = value.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Problem(422, 'VALIDATION_FAILED', 'Enter a valid organisation email address.');
+  }
+  return email;
+}
+function orgPhone(value: string) {
+  const phone = value.replace(/[\s-]/g, '');
+  if (!/^\+[1-9][0-9]{6,14}$/.test(phone)) {
+    throw new Problem(422, 'VALIDATION_FAILED', 'Enter the phone number in international format, for example +260971234567.');
+  }
+  return phone;
 }
 const page = <T extends { id: string }>(rows: T[]) => ({
   data: rows.slice(0, 100),
@@ -79,20 +95,39 @@ export function registerDirectory(api: FastifyInstance, site: Site) {
   api.post<{ Body: Organisation }>('/organisations', {
     schema: { body: objectSchema({
       legalName: text(160), tpin: { type: 'string', pattern: '^[0-9]{10}$' }, sector: text(80), province: text(80),
-      whatsappOptIn: { type: 'boolean' },
-    }, ['legalName', 'tpin', 'sector', 'province']) },
+      email: text(254), phone: text(32), whatsappOptIn: { type: 'boolean' },
+    }, ['legalName', 'tpin', 'sector', 'province', 'email', 'phone']) },
   }, async (req, reply) => {
     const data = await asUser(site, req, async (db, actor) => {
       requireOperator(actor);
-      const { legalName, tpin, sector, province, whatsappOptIn = false } = req.body;
-      const { rows: [org] } = await db.query(`INSERT INTO moil.organisations (id,legal_name,tpin,sector,province,whatsapp_opt_in_at)
-        VALUES ($1,$2,$3,$4,$5, CASE WHEN $6 THEN statement_timestamp() END) RETURNING ${organisationColumns}`,
-      [randomUUID(), noBlank(legalName), tpin, noBlank(sector), noBlank(province), whatsappOptIn]);
+      const { legalName, tpin, sector, province, email, phone, whatsappOptIn = false } = req.body;
+      const { rows: [org] } = await db.query(`INSERT INTO moil.organisations (id,legal_name,tpin,sector,province,email,phone,whatsapp_opt_in_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7, CASE WHEN $8 THEN statement_timestamp() END) RETURNING ${organisationColumns}`,
+      [randomUUID(), noBlank(legalName), tpin, noBlank(sector), noBlank(province), orgEmail(email), orgPhone(phone), whatsappOptIn]);
       await audit(db, context(req, actor), 'organisation.created', org.id, { whatsappOptIn });
       return org;
     });
     return reply.code(201).send({ data });
   });
+
+  api.patch<{ Params: Id; Body: { email?: string; phone?: string } }>('/organisations/:id', {
+    schema: { params: idSchema, body: objectSchema({ email: text(254), phone: text(32) }, []) },
+  }, async (req) => asUser(site, req, async (db, actor) => {
+    requireOperator(actor);
+    const { email, phone } = req.body;
+    if (email === undefined && phone === undefined) {
+      throw new Problem(422, 'VALIDATION_FAILED', 'Provide an email and/or phone number to update.');
+    }
+    const setEmail = email === undefined ? null : orgEmail(email);
+    const setPhone = phone === undefined ? null : orgPhone(phone);
+    const { rows: [org] } = await db.query(`UPDATE moil.organisations SET
+        email = COALESCE($2, email), phone = COALESCE($3, phone)
+      WHERE id = $1 RETURNING ${organisationColumns}`, [req.params.id, setEmail, setPhone]);
+    if (!org) throw missing();
+    await audit(db, context(req, actor), 'organisation.updated', org.id,
+      { ...(setEmail ? { email: setEmail } : {}), ...(setPhone ? { phone: setPhone } : {}) });
+    return { data: org };
+  }, 10));
 
   api.get<{ Params: Id }>('/organisations/:id', { schema: { params: idSchema } },
     async (req) => asUser(site, req, async (db, actor) => {
