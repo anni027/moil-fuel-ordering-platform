@@ -42,7 +42,7 @@ export type WhatsAppTransport =
 export type SmsTransport =
   | { kind: 'disabled' }
   | { kind: 'dry-run' }
-  | { kind: 'twilio'; accountSid: string; authToken: string; from: string };
+  | { kind: 'twilio'; accountSid: string; authToken: string; from: string; orderTemplate?: string };
 export type TransportConfig = { email: EmailTransport; whatsapp: WhatsAppTransport; sms: SmsTransport };
 
 const number = (value: unknown) => {
@@ -186,7 +186,9 @@ export function parseTransportConfig(env: NodeJS.ProcessEnv): TransportConfig {
         ? { kind: 'twilio', ...twilio(), from: required(env, 'MOIL_TWILIO_WHATSAPP_FROM') }
         : { kind: whatsapp as 'disabled' | 'dry-run' },
     sms: sms === 'twilio'
-      ? { kind: 'twilio', ...twilio(), from: required(env, 'MOIL_TWILIO_SMS_FROM') }
+      ? { kind: 'twilio', ...twilio(), from: required(env, 'MOIL_TWILIO_SMS_FROM'),
+          ...(env.MOIL_TWILIO_SMS_ORDER_TEMPLATE?.trim()
+            ? { orderTemplate: env.MOIL_TWILIO_SMS_ORDER_TEMPLATE.trim() } : {}) }
       : { kind: sms as 'disabled' | 'dry-run' },
   };
 }
@@ -369,7 +371,14 @@ export async function runNotificationWorker(input: {
         await finish(job, 'sent', undefined, sent.id);
         result.sent += 1;
       } else if (job.channel === 'sms') {
-        const sent = await sendSms(config, { to: job.recipient, text: `${message.subject}\n\n${message.body}` });
+        // Trial Twilio accounts reject custom bodies (572006) but accept their
+        // predefined templates. When an order template is configured, order
+        // messages ride it; everything else keeps rendered text (post-upgrade).
+        const orderTemplate = config.sms.kind === 'twilio' ? config.sms.orderTemplate : undefined;
+        const useOrderTemplate = orderTemplate
+          && (job.event === 'ticket.booked' || job.event === 'ticket.code_issued');
+        const sent = await sendSms(config, { to: job.recipient,
+          text: useOrderTemplate ? orderTemplate : `${message.subject}\n\n${message.body}` });
         await finish(job, 'sent', undefined, sent.id);
         result.sent += 1;
       } else {

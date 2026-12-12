@@ -404,3 +404,31 @@ test('the notification loop forwards codeKey so ticket.code_issued is unsealed i
     globalThis.fetch = original;
   }
 });
+
+test('order SMS uses the configured Twilio template body', async () => {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return { ok: true, status: 201, headers: new Map(), json: async () => ({ sid: 'SMT1' }) };
+  };
+  try {
+    const config = parseTransportConfig({ MOIL_SMS_TRANSPORT: 'twilio', MOIL_TWILIO_ACCOUNT_SID: 'AC1',
+      MOIL_TWILIO_AUTH_TOKEN: 'tok', MOIL_TWILIO_SMS_FROM: '+17372212163',
+      MOIL_TWILIO_SMS_ORDER_TEMPLATE: 'sms_order_confirmation' });
+    const db = fakeDb([
+      job({ delivery_id: '11', event: 'ticket.booked', channel: 'sms', recipient: '+918454912375' }),
+      job({ delivery_id: '12', event: 'ticket.code_issued', channel: 'sms', recipient: '+918454912375',
+        code_seal: sealCode(Buffer.alloc(32, 7), '00000000-0000-0000-0000-000000000001', 1, '654321'), code_generation: 1 }),
+      job({ delivery_id: '13', event: 'payment.verified', channel: 'sms', recipient: '+918454912375' }),
+    ]);
+    const summary = await runNotificationWorker({ db, config, codeKey: Buffer.alloc(32, 7) });
+    assert.equal(summary.sent, 3);
+    assert.match(calls[0].init.body, /Body=sms_order_confirmation/);
+    assert.match(calls[1].init.body, /Body=sms_order_confirmation/);
+    assert.doesNotMatch(calls[2].init.body, /Body=sms_order_confirmation/);
+    assert.match(calls[2].init.body, /Payment\+verified/);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

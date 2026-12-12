@@ -68,7 +68,7 @@ context after verification.
    | Email | `brevo` | `MOIL_BREVO_API_KEY`, `MOIL_BREVO_FROM` (sender must be verified in Brevo; API keys are IP-allowlisted in Brevo security settings) |
    | WhatsApp | `cloud` (Meta) | `MOIL_WHATSAPP_TOKEN`, `MOIL_WHATSAPP_PHONE_NUMBER_ID` |
    | WhatsApp | `twilio` | `MOIL_TWILIO_ACCOUNT_SID`, `MOIL_TWILIO_AUTH_TOKEN`, `MOIL_TWILIO_WHATSAPP_FROM` |
-   | SMS | `twilio` | `MOIL_TWILIO_ACCOUNT_SID`, `MOIL_TWILIO_AUTH_TOKEN`, `MOIL_TWILIO_SMS_FROM` |
+   | SMS | `twilio` | `MOIL_TWILIO_ACCOUNT_SID`, `MOIL_TWILIO_AUTH_TOKEN`, `MOIL_TWILIO_SMS_FROM`, optional `MOIL_TWILIO_SMS_ORDER_TEMPLATE` (trial accounts: order events send this predefined template body, e.g. `sms_order_confirmation`, instead of custom text) |
 
    Proactive WhatsApp copy outside the 24-hour customer window needs approved
    templates on the provider side; a trial Twilio account only reaches verified
