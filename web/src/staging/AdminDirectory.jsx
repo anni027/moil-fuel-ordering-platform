@@ -33,16 +33,47 @@ function CreateCard({ title, label, write, submit, children }) {
 export function Organisations({ onSessionExpired }) {
   const list = usePagedData('/organisations', onSessionExpired);
   const write = useWrite(onSessionExpired);
+  const [editingContact, setEditingContact] = useState(null);
+  const updateContact = (fields) => write.submit(async () => {
+    const { data } = await request(byId('/organisations', editingContact.id), {
+      method: 'PATCH',
+      body: { email: value(fields, 'email'), phone: value(fields, 'phone') },
+    });
+    const legalName = data?.legalName ?? editingContact.legalName;
+    setEditingContact(null);
+    list.reload();
+    return `Updated contact for ${legalName}.`;
+  });
   return <>
     <DirectoryCard title="Organisations" state={list} empty="No organisations on this page.">
       {(rows) => <Table rows={rows} cols={[
         { h: 'Legal name', f: (row) => row.legalName }, { h: 'TPIN', f: (row) => row.tpin },
         { h: 'Sector', f: (row) => row.sector }, { h: 'Province', f: (row) => row.province },
+        { h: 'Email', f: (row) => row.email }, { h: 'Phone', f: (row) => row.phone },
         { h: 'WhatsApp opt-in', f: (row) => row.whatsappOptInAt ? dt(row.whatsappOptInAt) : 'Not recorded' },
+        { h: 'Contact', f: (row) => <button type="button" className="btn ghost sm" disabled={Boolean(editingContact) || write.busy}
+          onClick={() => setEditingContact(row)}>Edit contact</button> },
       ]} />}
     </DirectoryCard>
-    <CreateCard title="Create organisation" label="Create organisation" write={write} submit={async (fields) => {
-      const body = Object.fromEntries(['legalName', 'tpin', 'sector', 'province'].map((n) => [n, value(fields, n)]));
+    {editingContact && <Card key={editingContact.id} title={`Edit contact for ${editingContact.legalName}`}>
+      <WriteState write={write} />
+      <Form label="Edit contact" disabled={write.busy} onSubmit={updateContact}>
+        <div className="grid g2">
+          <LabeledField label="Email">
+            <input name="email" type="email" maxLength={254} defaultValue={editingContact.email ?? ''} required />
+          </LabeledField>
+          <LabeledField label="Phone" hint="International format, for example +260971234567.">
+            <input name="phone" type="tel" placeholder="+260971234567" defaultValue={editingContact.phone ?? ''} required />
+          </LabeledField>
+        </div>
+        <div className="row wrap gap-s">
+          <button className="btn">{write.busy ? 'Saving…' : 'Save contact'}</button>
+          <button type="button" className="btn ghost" disabled={write.busy} onClick={() => setEditingContact(null)}>Cancel</button>
+        </div>
+      </Form>
+    </Card>}
+    {!editingContact && <CreateCard title="Create organisation" label="Create organisation" write={write} submit={async (fields) => {
+      const body = Object.fromEntries(['legalName', 'tpin', 'sector', 'province', 'email', 'phone'].map((n) => [n, value(fields, n)]));
       body.whatsappOptIn = fields.get('whatsappOptIn') === 'on';
       const { data } = await post('/organisations', body);
       list.reload();
@@ -55,11 +86,17 @@ export function Organisations({ onSessionExpired }) {
         </LabeledField>
         {textField('sector', 'Sector', 80)}
         {textField('province', 'Province', 80)}
+        <LabeledField label="Email">
+          <input name="email" type="email" maxLength={254} required />
+        </LabeledField>
+        <LabeledField label="Phone" hint="International format, for example +260971234567.">
+          <input name="phone" type="tel" placeholder="+260971234567" required />
+        </LabeledField>
       </div>
       <label className="staging-check"><input type="checkbox" name="whatsappOptIn" />
         This test organisation opted in to updates from MOIL’s WhatsApp business number.
       </label>
-    </CreateCard>
+    </CreateCard>}
   </>;
 }
 
