@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Card, Chip, Empty, Table, dt } from '../ui.jsx';
 import { post } from './api.js';
 import { WORKSPACE_REFRESH_MS } from './auto-refresh.js';
-import { bookingCreatePayload, bookingPreviewPayload, fuel, litres, money, newKey, syntheticRefPattern } from './booking-values.js';
+import { bookingCreatePayload, bookingPreviewPayload, estimateGrossCents, fuel, litres, money, newKey, syntheticRefPattern } from './booking-values.js';
 import { LabeledField, Message, QrCanvas, useSubmission } from './controls.jsx';
 import TicketCode from './ticket-code.jsx';
 import { AutoRefreshState, DataState, PageControls, usePagedData } from './workspace-controls.jsx';
@@ -100,6 +100,8 @@ function Booking({ onSessionExpired, onCreated }) {
   };
 
   const listed = rates.loading ? undefined : rates.result?.data;
+  const selectedRate = listed?.find((r) => rateOption(r) === draft.rate);
+  const estimatedCents = estimateGrossCents(draft.litres, selectedRate);
   return (
     <Card title="Book fuel">
       {created ? <Receipt ticket={created} onDismiss={() => setCreated(null)} onSessionExpired={onSessionExpired} />
@@ -122,10 +124,17 @@ function Booking({ onSessionExpired, onCreated }) {
                           ))}
                         </select>
                       </LabeledField>
-                      <LabeledField label="Volume (litres)">
-                        <input type="number" inputMode="decimal" name="litres" value={draft.litres} onChange={update}
-                          min="0.01" max="100000" step="0.01" required />
-                      </LabeledField>
+                      <div>
+                        <LabeledField label="Volume (litres)">
+                          <input type="number" inputMode="decimal" name="litres" value={draft.litres} onChange={update}
+                            min="0.01" max="100000" step="0.01" required />
+                        </LabeledField>
+                        {estimatedCents !== null && (
+                          <div className="f-hint" aria-live="polite">
+                            Estimated total: {money(estimatedCents)} ({money(selectedRate.unitPriceCents)}/L)
+                          </div>
+                        )}
+                      </div>
                       <LabeledField label="Vehicle registration">
                         <input name="vehicleRef" value={draft.vehicleRef} onChange={update} minLength={2}
                           maxLength={24} autoCapitalize="characters" required />
@@ -148,7 +157,7 @@ function Booking({ onSessionExpired, onCreated }) {
                       </div>
                     </div>
                     <div>
-                      <p className="muted staging-time-note">Collection times are in Zambia time (UTC+02:00).</p>
+                      <p className="muted staging-time-note">Collection times are in Zambia time (UTC+02:00). The collection window can be up to 3 days (72 hours).</p>
                       <div className="grid g2">
                         <LabeledField label="Collection window starts">
                           <input type="datetime-local" name="start" value={draft.start} onChange={update} required />

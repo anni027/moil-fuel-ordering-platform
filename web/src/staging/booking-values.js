@@ -13,6 +13,34 @@ export function millilitres(value) {
   return ml;
 }
 
+// Mirrors priceBooking gross in platform/src/booking-money.ts. Estimate only:
+// the server Preview quote remains authoritative for Confirm.
+const roundHalfUp = (numerator, denominator) => (numerator + denominator / 2n) / denominator;
+const asInteger = (value) => {
+  if (typeof value === 'number') return Number.isInteger(value) ? value : null;
+  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) return Number(value.trim());
+  return null;
+};
+
+export function estimateGrossCents(litresText, rate) {
+  if (!rate || typeof rate !== 'object') return null;
+  const unitPriceCents = asInteger(rate.unitPriceCents);
+  if (unitPriceCents === null || unitPriceCents <= 0) return null;
+  const vatBp = rate.vatBp === undefined ? 0 : asInteger(rate.vatBp);
+  if (vatBp === null || vatBp < 0) return null;
+  const vatMode = rate.vatMode === undefined ? 'inclusive' : rate.vatMode;
+  if (vatMode !== 'inclusive' && vatMode !== 'exclusive') return null;
+  let volumeMl;
+  try {
+    volumeMl = millilitres(litresText);
+  } catch {
+    return null;
+  }
+  const base = roundHalfUp(BigInt(volumeMl) * BigInt(unitPriceCents), 1000n);
+  if (vatMode === 'inclusive') return Number(base);
+  return Number(base + roundHalfUp(base * BigInt(vatBp), 10000n));
+}
+
 // Lusaka is UTC+02:00 year-round. Don't interpret datetime-local in the browser's timezone.
 export const zambiaTimestamp = (value) => `${value}:00+02:00`;
 
