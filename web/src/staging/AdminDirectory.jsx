@@ -12,6 +12,14 @@ const value = (fields, name) => String(fields.get(name) ?? '').trim();
 const stationTitle = (s) => `${s.name} (${s.code})`;
 const inputCode = { minLength: 2, maxLength: 12, pattern: String.raw`[A-Z0-9\-]{2,12}`, autoCapitalize: 'characters', required: true };
 const CodeField = ({ hint }) => <LabeledField label="Code" hint={hint}><input name="code" {...inputCode} /></LabeledField>;
+const adminEmailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function focusCreateForm(id) {
+  const wrapper = document.getElementById(id);
+  if (!wrapper) return;
+  wrapper.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  wrapper.querySelector('input, select, textarea')?.focus();
+}
 
 function textField(name, label, maxLength) {
   return <LabeledField label={label}><input name={name} maxLength={maxLength} required /></LabeledField>;
@@ -33,6 +41,9 @@ function CreateCard({ title, label, write, submit, children }) {
 export function Organisations({ onSessionExpired }) {
   const list = usePagedData('/organisations', onSessionExpired);
   const write = useWrite(onSessionExpired);
+  const users = useData('/users', onSessionExpired);
+  const existingAdmins = (users.result?.data ?? []).filter((u) => u.role === 'org_admin');
+  const [adminMode, setAdminMode] = useState('invite');
   const [editingContact, setEditingContact] = useState(null);
   const updateContact = (fields) => write.submit(async () => {
     const { data } = await request(byId('/organisations', editingContact.id), {
@@ -45,6 +56,9 @@ export function Organisations({ onSessionExpired }) {
     return `Updated contact for ${legalName}.`;
   });
   return <>
+    <div className="row wrap gap-s">
+      <button type="button" className="btn ghost sm" onClick={() => focusCreateForm('org-create-form')}>+ Organisation</button>
+    </div>
     <DirectoryCard title="Organisations" state={list} empty="No organisations on this page.">
       {(rows) => <Table rows={rows} cols={[
         { h: 'Legal name', f: (row) => row.legalName }, { h: 'TPIN', f: (row) => row.tpin },
@@ -72,12 +86,42 @@ export function Organisations({ onSessionExpired }) {
         </div>
       </Form>
     </Card>}
-    {!editingContact && <CreateCard title="Create organisation" label="Create organisation" write={write} submit={async (fields) => {
+    {!editingContact && <div id="org-create-form"><CreateCard title="Create organisation" label="Create organisation" write={write} submit={async (fields) => {
+      const mode = value(fields, 'adminMode') || adminMode;
+      const adminName = value(fields, 'adminName');
+      const adminEmail = value(fields, 'adminEmail');
+      const existingAdminId = value(fields, 'existingAdminId');
+      const existingAdmin = existingAdmins.find((u) => u.id === existingAdminId);
+      const movedAdminName = existingAdmin?.name || existingAdmin?.identifier || 'The selected admin';
+      if (mode === 'invite') {
+        if (!adminName) throw new Error('Enter the organisation admin’s name.');
+        if (!adminEmail || !adminEmailPattern.test(adminEmail)) throw new Error('Enter a valid email address for the organisation admin.');
+      }
+      if (mode === 'existing' && !existingAdminId) throw new Error('Select an existing admin for this organisation.');
       const body = Object.fromEntries(['legalName', 'tpin', 'sector', 'province', 'email', 'phone'].map((n) => [n, value(fields, n)]));
       body.whatsappOptIn = fields.get('whatsappOptIn') === 'on';
-      const { data } = await post('/organisations', body);
+      const { data: org } = await post('/organisations', body);
       list.reload();
-      return `Created ${data.legalName}.`;
+      setAdminMode('invite');
+      if (mode === 'invite') {
+        try {
+          const inviteResponse = await post('/users', { identifier: adminEmail, name: adminName, role: 'org_admin', orgId: org.id });
+          const emailed = inviteResponse?.data?.emailed ?? inviteResponse?.emailed;
+          if (emailed === false) return `Created ${org.legalName}. Invitation could not be emailed to ${adminEmail} (email could not be sent - use Replace invitation in Users).`;
+          return `Created ${org.legalName}. Invitation emailed to ${adminEmail}.`;
+        } catch (error) {
+          return `Created ${org.legalName}. The organisation was created but the admin invite failed: ${error.message}`;
+        }
+      }
+      if (mode === 'existing') {
+        try {
+          await request(`${byId('/users', existingAdminId)}/organisation`, { method: 'PATCH', body: { orgId: org.id } });
+          return `Created ${org.legalName}. ${movedAdminName} moved to this organisation.`;
+        } catch (error) {
+          return `Created ${org.legalName}. The organisation was created but moving the admin failed: ${error.message}`;
+        }
+      }
+      return `Created ${org.legalName}.`;
     }}>
       <div className="grid g2">
         {textField('legalName', 'Legal name', 160)}
@@ -96,7 +140,31 @@ export function Organisations({ onSessionExpired }) {
       <label className="staging-check"><input type="checkbox" name="whatsappOptIn" />
         This test organisation opted in to updates from MOIL’s WhatsApp business number.
       </label>
-    </CreateCard>}
+      <LabeledField label="Organisation admin">
+        <select name="adminMode" value={adminMode} onChange={(e) => setAdminMode(e.target.value)}>
+          <option value="invite">Invite a new admin</option>
+          <option value="existing">Assign an existing admin</option>
+          <option value="none">No admin yet</option>
+        </select>
+      </LabeledField>
+      {adminMode === 'invite' && <div className="grid g2">
+        <LabeledField label="Admin name">
+          <input name="adminName" maxLength={120} required />
+        </LabeledField>
+        <LabeledField label="Admin email">
+          <input name="adminEmail" type="email" maxLength={254} required />
+        </LabeledField>
+      </div>}
+      {adminMode === 'existing' && <div>
+        <LabeledField label="Existing admin">
+          <select name="existingAdminId" required>
+            <option value="">Choose an admin</option>
+            {existingAdmins.map((u) => <option key={u.id} value={u.id}>{u.name} ({u.identifier})</option>)}
+          </select>
+        </LabeledField>
+        {!users.loading && existingAdmins.length === 0 && <p className="muted">No existing admins are available.</p>}
+      </div>}
+    </CreateCard></div>}
   </>;
 }
 
@@ -240,6 +308,9 @@ export function Users({ actor, onSessionExpired }) {
       </output>
       <div className="mt"><button type="button" className="btn" onClick={() => setToken(null)}>Done — hide token</button></div>
     </Card>}
+    <div className="row wrap gap-s">
+      <button type="button" className="btn ghost sm" onClick={() => focusCreateForm('user-create-form')}>+ User</button>
+    </div>
     <DirectoryCard title={team ? 'Organisation users' : 'Users'} state={list} empty="No users on this page.">
       {(rows) => <Table rows={rows} cols={[
         { h: 'Name', f: (u) => u.name }, { h: 'Sign-in identifier', f: (u) => u.identifier },
@@ -289,7 +360,7 @@ export function Users({ actor, onSessionExpired }) {
       <StationReassignment user={reassign} onSubmit={changeStation} onCancel={() => setReassign(null)}
         busy={write.busy} onSessionExpired={onSessionExpired} />
     </Card>}
-    {!showingAction && <Card title="Invite user">
+    {!showingAction && <div id="user-create-form"><Card title="Invite user">
       <WriteState write={write} />
       <Form label="Invite user" onSubmit={invite} disabled={write.busy}>
         <div className="grid g2">
@@ -308,7 +379,7 @@ export function Users({ actor, onSessionExpired }) {
           onChange={(e) => setAssigned(e.target.value)} display={stationTitle} onSessionExpired={onSessionExpired} required />}
         <div><button className="btn">{write.busy ? 'Issuing invitation…' : 'Create invitation'}</button></div>
       </Form>
-    </Card>}
+    </Card></div>}
   </>;
 }
 
