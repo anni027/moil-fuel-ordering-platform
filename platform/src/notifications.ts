@@ -275,7 +275,11 @@ async function twilioMessage(config: { accountSid: string; authToken: string },
       },
       body: new URLSearchParams({ To: message.to, From: message.from, Body: message.body }).toString(),
     });
-  if (!response.ok) throw new Error(`Twilio send failed with status ${response.status}.`);
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({})) as { code?: number; message?: string };
+    const detail = payload.code ? `code ${payload.code}: ${payload.message ?? ''}` : '';
+    throw new Error(`Twilio send failed with status ${response.status}${detail ? ` (${detail})` : ''}.`);
+  }
   const payload = await response.json() as { sid?: string };
   if (!payload.sid) throw new Error('Twilio response did not include a message sid.');
   return { id: payload.sid };
