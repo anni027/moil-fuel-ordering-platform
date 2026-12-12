@@ -225,6 +225,35 @@ export function registerDirectory(api: FastifyInstance, site: Site) {
     }, 10);
   });
 
+  api.patch<{ Params: Id; Body: { status: 'active' | 'suspended' } }>('/users/:id/status', {
+    schema: { params: idSchema, body: objectSchema({ status: { type: 'string', enum: ['active', 'suspended'] } }, ['status']) },
+  }, async (req) => {
+    await throttle(site, 'user-status-ip', req.ip, 20, 60);
+    return asUser(site, req, async (db, actor) => {
+      if (!isOperator(actor.role) && actor.role !== 'org_admin') throw denied();
+      const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string; identifier: string }>(`
+        SELECT role,org_id,status,identifier FROM moil.users WHERE id = $1 AND ($2::uuid IS NULL OR org_id = $2) FOR UPDATE`,
+      [req.params.id, actor.orgId]);
+      // Removal is suspension: history and audit attribution stay, sign-in and
+      // existing sessions stop. Super admins and oneself are never removable.
+      if (!user || actor.id === req.params.id || user.role === 'super_admin'
+          || !mayInvite(actor, user.role, user.org_id)
+          || (actor.role === 'org_admin' && user.role === 'org_admin')) throw missing();
+      const { status } = req.body;
+      if (status === 'active' && user.status === 'invited') {
+        throw new Problem(409, 'INVITATION_PENDING', 'This user has not activated their invitation yet.');
+      }
+      if (user.status === status) return { data: { id: req.params.id, identifier: user.identifier, role: user.role, status } };
+      const { rows: [updated] } = await db.query<{ identifier: string; role: Role; status: string }>(`
+        UPDATE moil.users SET status = $2 WHERE id = $1 RETURNING identifier, role, status`,
+      [req.params.id, status]);
+      if (status === 'suspended') await db.query('DELETE FROM moil.sessions WHERE user_id = $1', [req.params.id]);
+      await audit(db, context(req, actor), status === 'suspended' ? 'user.suspended' : 'user.reactivated',
+        req.params.id, { role: user.role });
+      return { data: { id: req.params.id, ...updated } };
+    }, 10);
+  });
+
   api.patch<{ Params: Id; Body: { stationId: string } }>('/users/:id/station', {
     schema: { params: idSchema, body: objectSchema({ stationId: uuid }) },
   }, async (req) => asUser(site, req, async (db, actor) => {
