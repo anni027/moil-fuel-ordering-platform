@@ -50,8 +50,8 @@ async function fixture(owner) {
     = Array.from({ length: 15 }, () => randomUUID());
   const actor = { id: manager, role: 'station_manager', name: 'Station Manager', orgId: null };
   return transaction(owner, async (db) => {
-    await db.query(`INSERT INTO moil.organisations (id, legal_name, tpin, sector, province)
-      VALUES ($1, 'Example Org', '0000000001', 'Example', 'Lusaka')`, [org]);
+    await db.query(`INSERT INTO moil.organisations (id, legal_name, tpin, sector, province, email, phone)
+      VALUES ($1, 'Example Org', '0000000001', 'Example', 'Lusaka', 'ops@example.test', '+260971234567')`, [org]);
     await db.query(`INSERT INTO moil.stations (id, code, name, province) VALUES
       ($1,'LSK','Example Lusaka','Lusaka'), ($2,'NDL','Example Ndola','Copperbelt')`, [station, otherStation]);
     await db.query(`INSERT INTO moil.users (id,identifier,name,role,org_id,status,password_hash,verified_at,mfa_secret,mfa_last_step)

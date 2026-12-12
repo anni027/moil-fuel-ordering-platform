@@ -124,10 +124,30 @@ test('foundation flows against PostgreSQL', async (t) => {
 
   async function org(tpin) {
     return data(await request('POST', '/organisations', { cookie: adminSession,
-      payload: { legalName: `Example ${tpin}`, tpin, sector: 'Logistics', province: 'Lusaka' }, expected: 201 }));
+      payload: { legalName: `Example ${tpin}`, tpin, sector: 'Logistics', province: 'Lusaka',
+        email: `ops-${tpin}@example.test`, phone: '+260971234567' }, expected: 201 }));
   }
   const fleetA = await org('1234567890');
   const fleetB = await org('1234567891');
+  // Organisation email and phone are mandatory; phone is normalised server-side.
+  await request('POST', '/organisations', { cookie: adminSession, expected: 422,
+    payload: { legalName: 'Example 1234567892', tpin: '1234567892', sector: 'Logistics', province: 'Lusaka',
+      phone: '+260971234567' } });
+  await request('POST', '/organisations', { cookie: adminSession, expected: 422,
+    payload: { legalName: 'Example 1234567893', tpin: '1234567893', sector: 'Logistics', province: 'Lusaka',
+      email: 'ops-1234567893@example.test' } });
+  await request('POST', '/organisations', { cookie: adminSession, expected: 422,
+    payload: { legalName: 'Example 1234567894', tpin: '1234567894', sector: 'Logistics', province: 'Lusaka',
+      email: 'ops-1234567894@example.test', phone: '0971234567' } });
+  const fleetC = data(await request('POST', '/organisations', { cookie: adminSession, expected: 201,
+    payload: { legalName: 'Example 1234567895', tpin: '1234567895', sector: 'Logistics', province: 'Lusaka',
+      email: 'OPS-1234567895@EXAMPLE.TEST', phone: '+260 971 234 567' } }));
+  assert.equal(fleetC.phone, '+260971234567');
+  assert.equal(fleetC.email, 'ops-1234567895@example.test');
+  const patchedFleetC = data(await request('PATCH', `/organisations/${fleetC.id}`, { cookie: adminSession,
+    expected: 200, payload: { phone: '+260 972 555 444' } }));
+  assert.equal(patchedFleetC.phone, '+260972555444');
+  await request('PATCH', `/organisations/${fleetC.id}`, { cookie: adminSession, expected: 422, payload: {} });
   const orgAdmin = await invite(adminSession, { identifier: 'fleet-admin@example.test', name: 'Fleet Admin', role: 'org_admin', orgId: fleetA.id });
   await invite(adminSession, { identifier: 'second-fleet-admin@example.test', name: 'Other Fleet Admin', role: 'org_admin', orgId: fleetA.id }, 409);
   const orgSession = await login(orgAdmin.identifier, await activate(orgAdmin));
