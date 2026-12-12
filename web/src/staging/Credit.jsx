@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Card, Chip, Kpi, Table, dt } from '../ui.jsx';
 import { post } from './api.js';
 import { money } from './booking-values.js';
-import { toMillilitres } from './credit-values.js';
+import { litresToMoneyText, moneyToLitresText, toMillilitres } from './credit-values.js';
 import { LabeledField, Message } from './controls.jsx';
 import { toCents } from './report-values.js';
 import { DataState, DirectorySelect, Form, WriteState } from './workspace-controls.jsx';
@@ -13,10 +13,59 @@ const litres = (ml) => `${Number(ml / 1000).toLocaleString('en-ZM')} L`;
 
 export default function Credit({ onSessionExpired }) {
   const [orgId, setOrgId] = useState('');
+  const [moneyText, setMoneyText] = useState('');
+  const [volumeText, setVolumeText] = useState('');
+  const rates = useData('/rates', onSessionExpired);
   const position = useData(orgId ? `/credit/${encodeURIComponent(orgId)}` : null, onSessionExpired);
   const requests = useData(orgId ? `/credit/${encodeURIComponent(orgId)}/limit-requests` : null, onSessionExpired);
   const write = useWrite(onSessionExpired);
   const approve = useWrite(onSessionExpired);
+
+  const publishedRates = Array.isArray(rates.result?.data) ? rates.result.data : [];
+  const validPriceCents = (rate) => {
+    const price = Number(rate?.unitPriceCents);
+    return Number.isInteger(price) && price > 0 ? price : null;
+  };
+  const latestRateFor = (product) => {
+    let best = null;
+    let bestTime = -Infinity;
+    for (const rate of publishedRates) {
+      if (rate.product !== product || validPriceCents(rate) === null) continue;
+      const time = Date.parse(rate.publishedAt ?? '');
+      const comparable = Number.isNaN(time) ? -Infinity : time;
+      if (!best || comparable > bestTime) {
+        best = rate;
+        bestTime = comparable;
+      }
+    }
+    return best;
+  };
+  const referenceRate = latestRateFor('DIESEL') ?? latestRateFor('PETROL');
+  const referencePriceCents = referenceRate ? validPriceCents(referenceRate) : null;
+
+  const handleMoneyChange = (e) => {
+    const value = e.target.value;
+    setMoneyText(value);
+    if (!value.trim()) {
+      setVolumeText('');
+      return;
+    }
+    if (referencePriceCents === null) return;
+    const converted = moneyToLitresText(value, referencePriceCents);
+    if (converted !== null) setVolumeText(converted);
+  };
+
+  const handleVolumeChange = (e) => {
+    const value = e.target.value;
+    setVolumeText(value);
+    if (!value.trim()) {
+      setMoneyText('');
+      return;
+    }
+    if (referencePriceCents === null) return;
+    const converted = litresToMoneyText(value, referencePriceCents);
+    if (converted !== null) setMoneyText(converted);
+  };
 
   const request = (fields) => write.submit(async () => {
     const moneyCents = toCents(fields.get('money'));
@@ -67,11 +116,18 @@ export default function Credit({ onSessionExpired }) {
     {orgId && <Card title="Request a limit change">
       <Form label="Request credit limit" onSubmit={request} disabled={write.busy}>
         <LabeledField label="Money limit (USD)" hint="Maximum outstanding plus reserved value for this organisation.">
-          <input name="money" required inputMode="decimal" placeholder="250000.00" />
+          <input name="money" value={moneyText} onChange={handleMoneyChange} required inputMode="decimal" placeholder="250000.00" />
         </LabeledField>
         <LabeledField label="Volume limit (litres)" hint="Maximum volume that can be reserved across open tickets.">
-          <input name="volume" required inputMode="decimal" placeholder="10000" />
+          <input name="volume" value={volumeText} onChange={handleVolumeChange} required inputMode="decimal" placeholder="10000" />
         </LabeledField>
+        <p className="muted" aria-live="polite">
+          {rates.loading && !rates.result
+            ? 'Loading published fuel rates…'
+            : referenceRate && referencePriceCents !== null
+              ? `Converted at ${money(referencePriceCents)}/L (latest ${referenceRate.product === 'DIESEL' ? 'diesel' : 'petrol'} rate). Edit either amount.`
+              : 'No published fuel rate yet, so amounts cannot be converted automatically.'}
+        </p>
         <LabeledField label="Reason" hint="Recorded in the audit trail and shown on the request.">
           <input name="reason" required minLength={4} maxLength={300} />
         </LabeledField>
