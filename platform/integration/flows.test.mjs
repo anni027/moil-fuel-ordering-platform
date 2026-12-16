@@ -406,9 +406,10 @@ test('foundation flows against PostgreSQL', async (t) => {
       payload: { ...rateInput, product: 'PETROL' } }));
     const noProduct = await makeTicket('no-product', { rateId: petrolRate.id, product: 'PETROL' });
     assert.equal(responseCode(await gate({ ticketRef: noProduct.id })), 'PRODUCT_TANK_UNAVAILABLE');
-    const early = await makeTicket('too-early', { windowStart: booking.windowStart, windowEnd: booking.windowEnd });
-    assert.equal(responseCode(await gate({ ticketRef: early.id })), 'OUTSIDE_COLLECTION_WINDOW');
-    assert.equal(responseCode(await verify({ ticketId: early.id, code: early.otp })), 'OUTSIDE_COLLECTION_WINDOW');
+    // Collection is open from booking time, even when the requested window starts later.
+    const early = await makeTicket('early-allowed', { windowStart: booking.windowStart, windowEnd: booking.windowEnd });
+    await gate({ ticketRef: early.id }, 201);
+    await cancel(early.id);
     const legacyId = randomUUID();
     const lateId = randomUUID();
     await transaction(db, async (client) => {

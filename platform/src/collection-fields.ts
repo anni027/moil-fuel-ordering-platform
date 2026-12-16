@@ -49,9 +49,12 @@ export function openCode(key: Buffer, ticketId: string, generation: number, valu
   return Buffer.concat([decipher.update(value.subarray(28)), decipher.final()]).toString('utf8');
 }
 
-// Collection cadence and the reservation expiry are separate. The existing
-// booking holds credit for 4h past window end; gate and OTP do not use that grace.
-export function collectionWindowOpen(now: Date, start: Date, end: Date, expires: Date) {
+// Collection is open from the moment the booking is made (booking day) until
+// the collection window end plus a short station grace, while the ticket has
+// not expired. The requested start time is advisory: an early vehicle can
+// collect at any time after booking. The existing hold keeps credit for 4h
+// past window end; gate and OTP do not use that last grace.
+export function collectionWindowOpen(now: Date, bookedAt: Date, end: Date, expires: Date) {
   const at = now.getTime();
-  return at >= start.getTime() - 30 * 60_000 && at < end.getTime() + 2 * 60 * 60_000 && at < expires.getTime();
+  return at >= bookedAt.getTime() && at < end.getTime() + 2 * 60 * 60_000 && at < expires.getTime();
 }

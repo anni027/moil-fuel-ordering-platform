@@ -24,7 +24,8 @@ type CreateInput = DraftInput & { rateId: string; driverIdRef: string; driverLic
 type Ticket = { id: string; ticketNo: string; stationId: string; stationCode: string; product: Product; status: string;
   volumeMl: string; windowStart: Date; windowEnd: Date; expiresAt: Date };
 type StoredTicket = Ticket & { grossCents: string; taxCents: string; netCents: string; rateId: string;
-  vehicleRef: string; driverName: string; orgId: string; createdBy: string; requestHash: string; canReveal: boolean };
+  vehicleRef: string; driverName: string; orgId: string; createdBy: string; requestHash: string; canReveal: boolean;
+  createdAt: Date };
 type PendingLimit = { id: string; org_id: string; requested_by: string; revision: string };
 
 const idSchema = objectSchema({ id: uuid });
@@ -54,7 +55,7 @@ const queueColumns = `t.id, 'TKT-' || r.station_code || '-' || to_char(t.local_d
 const ticketColumns = `${queueColumns}, t.rate_id AS "rateId",
   t.net_cents AS "netCents", t.tax_cents AS "taxCents", t.gross_cents AS "grossCents",
   t.vehicle_ref AS "vehicleRef", t.driver_name AS "driverName", t.org_id AS "orgId", t.created_by AS "createdBy",
-  t.created_by = moil.actor_id() AS "canReveal", t.request_hash AS "requestHash"`;
+  t.created_by = moil.actor_id() AS "canReveal", t.request_hash AS "requestHash", t.created_at AS "createdAt"`;
 const ticketTables = `FROM moil.booking_tickets t JOIN moil.booking_rates r ON r.id = t.rate_id
   LEFT JOIN moil.booking_cancellations c ON c.ticket_id = t.id
   LEFT JOIN moil.fuel_collections f ON f.ticket_id = t.id`;
@@ -484,8 +485,7 @@ export function registerBookings(api: FastifyInstance, site: Site & { dualCredit
         [ticket.id, code.generation]);
       if (verified) return { data: { status: 'redeemed', generation: code.generation } };
       const now = new Date();
-      const beforeWindow = now.getTime() < ticket.windowStart.getTime() - 30 * 60_000;
-      if (!beforeWindow && !collectionWindowOpen(now, ticket.windowStart, ticket.windowEnd, ticket.expiresAt)) {
+      if (!collectionWindowOpen(now, ticket.createdAt, ticket.windowEnd, ticket.expiresAt)) {
         return { data: { status: 'expired', generation: code.generation } };
       }
       if (!code.sealed_code) return { data: { status: 'unavailable', generation: code.generation } };

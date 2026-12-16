@@ -13,14 +13,15 @@ test('canonical gate fields do not accept substitutions or confusables', () => {
   assert.equal(canonicalName('Example\u200b Company', 160), null);
 });
 
-test('station window uses its own early/late grace, without extending an expired ticket', () => {
-  const start = new Date('2026-08-01T08:00:00+02:00');
+test('station collection opens from booking time and keeps the late grace, without extending an expired ticket', () => {
+  const booked = new Date('2026-08-01T06:00:00+02:00');
   const end = new Date('2026-08-01T09:00:00+02:00');
   const expires = new Date('2026-08-01T13:00:00+02:00');
   const at = (time, stop = expires) =>
-    collectionWindowOpen(new Date(`2026-08-01T${time}+02:00`), start, end, stop);
-  assert.equal(at('07:29:59.999'), false);
-  assert.equal(at('07:30:00.000'), true);
+    collectionWindowOpen(new Date(`2026-08-01T${time}+02:00`), booked, end, stop);
+  assert.equal(at('05:59:59.999'), false);
+  assert.equal(at('06:00:00.000'), true);
+  assert.equal(at('07:00:00.000'), true);
   assert.equal(at('10:59:59.999'), true);
   assert.equal(at('11:00:00.000'), false);
   assert.equal(at('09:30:00.000', new Date('2026-08-01T09:30:00+02:00')), false);

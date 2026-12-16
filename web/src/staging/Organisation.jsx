@@ -157,7 +157,7 @@ function Booking({ onSessionExpired, onCreated }) {
                       </div>
                     </div>
                     <div>
-                      <p className="muted staging-time-note">Collection times are in Zambia time (UTC+02:00). The collection window can be up to 3 days (72 hours).</p>
+                      <p className="muted staging-time-note">Times are Zambia time (UTC+02:00). Fuel can be collected any time from booking until the window ends (plus up to 2 hours after the end time). The window can be up to 3 days (72 hours).</p>
                       <div className="grid g2">
                         <LabeledField label="Collection window starts">
                           <input type="datetime-local" name="start" value={draft.start} onChange={update} required />

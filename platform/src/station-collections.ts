@@ -15,7 +15,7 @@ type GateInput = CollectionIdentity & { stationId: string; ticketRef: string };
 type VerifyInput = { stationId: string; ticketId: string; code: string };
 type RedeemInput = { stationId: string; ticketId?: string; code: string };
 type Ticket = { id: string; orgId: string; stationId: string };
-type Current = { now: Date; windowStart: Date; windowEnd: Date; expiresAt: Date; businessDate: string;
+type Current = { now: Date; createdAt: Date; windowStart: Date; windowEnd: Date; expiresAt: Date; businessDate: string;
   dayId: string | null; allTanksOpened: boolean; productTankAvailable: boolean; checkedIn: boolean;
   cancelled: boolean; collected: boolean; closed: boolean };
 type TicketDetail = { ticketId: string; ticketNo: string; stationId: string; stationCode: string;
@@ -52,7 +52,7 @@ export async function currentCollectionAfterLock(db: PoolClient, ticket: Ticket,
       SELECT statement_timestamp() AS now,
         (statement_timestamp() AT TIME ZONE 'Africa/Lusaka')::date AS business_date
     )
-    SELECT clock.now, t.window_start AS "windowStart", t.window_end AS "windowEnd", t.expires_at AS "expiresAt",
+    SELECT clock.now, t.created_at AS "createdAt", t.window_start AS "windowStart", t.window_end AS "windowEnd", t.expires_at AS "expiresAt",
       to_char(clock.business_date, 'YYYY-MM-DD') AS "businessDate", d.id AS "dayId",
       EXISTS (SELECT 1 FROM moil.tanks k WHERE k.station_id = t.station_id) AND NOT EXISTS (
         SELECT 1 FROM moil.tanks k WHERE k.station_id = t.station_id AND NOT EXISTS (
@@ -87,7 +87,7 @@ export function requireCollectable(current: Current) {
     throw new Problem(409, 'TICKET_NOT_OPEN', 'This booking is no longer open.', undefined,
       { status: current.cancelled ? 'cancelled' : 'expired' });
   }
-  if (!collectionWindowOpen(current.now, current.windowStart, current.windowEnd, current.expiresAt)) {
+  if (!collectionWindowOpen(current.now, current.createdAt, current.windowEnd, current.expiresAt)) {
     throw new Problem(409, 'OUTSIDE_COLLECTION_WINDOW', 'The ticket is outside its collection window.');
   }
   if (!current.productTankAvailable) {
