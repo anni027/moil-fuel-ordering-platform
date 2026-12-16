@@ -92,10 +92,13 @@ async function deliverCredential(kind: 'invitation' | 'reset', identifier: strin
   try {
     const config = parseTransportConfig(process.env);
     if (config.sms.kind === 'disabled' || config.sms.kind === 'dry-run') return { emailed: false, texted: false };
-    await sendSms(config, { to: identifier, text: `${subject}\n\n${text}` });
-    return { emailed: false, texted: true };
+    // Trial Twilio accounts only accept predefined template names as the body;
+    // those templates cannot carry the token, so say so to the caller.
+    const template = config.sms.kind === 'twilio' ? config.sms.inviteTemplate : undefined;
+    await sendSms(config, { to: identifier, text: template ?? `${subject}\n\n${text}` });
+    return { emailed: false, texted: true, tokenSent: !template };
   } catch (error) {
-    console.error(JSON.stringify({ event: 'credential_sms_failed', kind,
+    console.error(JSON.stringify({ event: 'credential_sms_failed', kind, to: identifier,
       message: error instanceof Error ? error.message : String(error) }));
     return { emailed: false, texted: false };
   }

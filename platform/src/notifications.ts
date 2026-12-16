@@ -42,7 +42,7 @@ export type WhatsAppTransport =
 export type SmsTransport =
   | { kind: 'disabled' }
   | { kind: 'dry-run' }
-  | { kind: 'twilio'; accountSid: string; authToken: string; from: string; orderTemplate?: string };
+  | { kind: 'twilio'; accountSid: string; authToken: string; from: string; orderTemplate?: string; inviteTemplate?: string };
 export type TransportConfig = { email: EmailTransport; whatsapp: WhatsAppTransport; sms: SmsTransport };
 
 const number = (value: unknown) => {
@@ -188,7 +188,9 @@ export function parseTransportConfig(env: NodeJS.ProcessEnv): TransportConfig {
     sms: sms === 'twilio'
       ? { kind: 'twilio', ...twilio(), from: required(env, 'MOIL_TWILIO_SMS_FROM'),
           ...(env.MOIL_TWILIO_SMS_ORDER_TEMPLATE?.trim()
-            ? { orderTemplate: env.MOIL_TWILIO_SMS_ORDER_TEMPLATE.trim() } : {}) }
+            ? { orderTemplate: env.MOIL_TWILIO_SMS_ORDER_TEMPLATE.trim() } : {}),
+          ...(env.MOIL_TWILIO_SMS_INVITE_TEMPLATE?.trim()
+            ? { inviteTemplate: env.MOIL_TWILIO_SMS_INVITE_TEMPLATE.trim() } : {}) }
       : { kind: sms as 'disabled' | 'dry-run' },
   };
 }

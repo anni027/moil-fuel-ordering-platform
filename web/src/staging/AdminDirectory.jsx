@@ -292,7 +292,7 @@ export function Users({ actor, onSessionExpired }) {
     list.reload();
     return `Reactivated ${u.name}.`;
   });
-  const showingAction = Boolean(token || renew || reset || remove || reassign);
+  const showingAction = Boolean(renew || reset || remove || reassign);
   const canManage = (u) => u.id !== actor.id && u.role !== 'super_admin' && allowedRoles.includes(u.role)
     && (!team || u.role !== 'org_admin');
   const canReset = (u) => u.status === 'active' && u.id !== actor.id && allowedRoles.includes(u.role)
@@ -305,7 +305,9 @@ export function Users({ actor, onSessionExpired }) {
       {token.emailed
         ? <p>The {(token.resetToken ? 'password reset' : 'invitation')} was emailed to <strong>{token.emailedTo ?? token.identifier}</strong>. The token below is a fallback if it does not arrive.</p>
         : token.texted
-          ? <p>The invitation was sent by SMS to <strong>{token.identifier}</strong>. The token below is a fallback.</p>
+          ? token.tokenSent === false
+            ? <p>An invitation SMS was sent to <strong>{token.identifier}</strong> using the trial template, which cannot include the activation token — share the token below privately. It expires {dt(token.expiresAt)} (Zambia time).</p>
+            : <p>The invitation was sent by SMS to <strong>{token.identifier}</strong>. The token below is a fallback.</p>
           : <p>No email or SMS was sent to <strong>{token.identifier}</strong> — share this token privately with them. It expires {dt(token.expiresAt)} (Zambia time) and will not appear in the user list.</p>}
       <output className="mono staging-wrap" aria-label={token.resetToken ? 'Password reset token' : 'Activation token'}>
         {token.resetToken ?? token.activationToken}
@@ -364,7 +366,7 @@ export function Users({ actor, onSessionExpired }) {
       <StationReassignment user={reassign} onSubmit={changeStation} onCancel={() => setReassign(null)}
         busy={write.busy} onSessionExpired={onSessionExpired} />
     </Card>}
-    {!showingAction && <div id="user-create-form"><Card title="Invite user">
+    {!showingAction && !token && <div id="user-create-form"><Card title="Invite user">
       <WriteState write={write} />
       <Form label="Invite user" onSubmit={invite} disabled={write.busy}>
         <div className="grid g2">
