@@ -282,13 +282,13 @@ export function Users({ actor, onSessionExpired }) {
     return 'Station assignment updated.';
   });
   const suspendUser = () => write.submit(async () => {
-    await request(byId('/users', remove.id), { method: 'PATCH', body: { status: 'suspended' } });
+    await request(`${byId('/users', remove.id)}/status`, { method: 'PATCH', body: { status: 'suspended' } });
     setRemove(null);
     list.reload();
     return `Removed ${remove.name}.`;
   });
   const reactivateUser = (u) => write.submit(async () => {
-    await request(byId('/users', u.id), { method: 'PATCH', body: { status: 'active' } });
+    await request(`${byId('/users', u.id)}/status`, { method: 'PATCH', body: { status: 'active' } });
     list.reload();
     return `Reactivated ${u.name}.`;
   });
