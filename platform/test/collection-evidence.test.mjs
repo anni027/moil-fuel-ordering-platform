@@ -54,26 +54,31 @@ test('checks safe meters, declaration, normalized signature coordinates and tota
     [[[0, 2], [0, 1001]]], [[[0, 2], ['3', 4]]], Array.from({ length: 9 }, () => Array(256).fill([1, 2]))]) {
     assert.equal(readSignature(bad), null);
   }
-  const valid = { openingMeterMl: 100, closingMeterMl: 1000, declaration: true, signature, photoBase64: image };
+  const photos = { declaration: true, signature, photoBase64: image, driverPhotoBase64: image };
+  const valid = { ...photos, openingMeterMl: 100, closingMeterMl: 1000 };
   assert.equal(readEvidence({ ...valid, varianceReason: '  pre\u0301vue  ' }).varianceReason, 'prévue');
   assert.throws(() => readEvidence({ ...valid, varianceReason: 'x\ny' }), { code: 'VARIANCE_REASON_INVALID' });
   assert.throws(() => readEvidence({ ...valid, varianceReason: '\ud800' }), { code: 'VARIANCE_REASON_INVALID' });
   assert.throws(() => readEvidence({ ...valid, declaration: false }), { code: 'DECLARATION_REQUIRED' });
   assert.throws(() => readEvidence({ ...valid, closingMeterMl: 100 }), { code: 'METER_INVALID' });
   assert.throws(() => readEvidence({ ...valid, closingMeterMl: Number.MAX_SAFE_INTEGER + 1 }), { code: 'METER_INVALID' });
+  assert.throws(() => readEvidence({ ...photos, closingMeterMl: 100 }), { code: 'METER_INVALID' });
+  assert.throws(() => readEvidence({ ...photos, driverPhotoBase64: 'invalid' }), { code: 'DRIVER_PHOTO_INVALID' });
+  assert.equal(readEvidence(photos).actualMl, null);
   assert.equal(readEvidence(valid).actualMl, 900);
 });
 
-test('stores encrypted photo and strokes bound to the collection id and stable evidence hashes', () => {
-  const evidence = readEvidence({ openingMeterMl: 1, closingMeterMl: 2, declaration: true,
-    signature: [[[1, 1], [2, 2]]], photoBase64: image });
+test('stores both encrypted photos and strokes bound to the collection id and stable evidence hashes', () => {
+  const evidence = readEvidence({ declaration: true,
+    signature: [[[1, 1], [2, 2]]], photoBase64: image, driverPhotoBase64: image });
   assert.equal(evidence.photoSha256, sha256(jpeg));
+  assert.equal(evidence.driverPhotoSha256, sha256(jpeg));
   assert.equal(evidence.signatureSha256, sha256('[[[1,1],[2,2]]]'));
   const authKey = Buffer.alloc(32, 17);
   const id = 'd059f55b-5503-4a60-a0d9-4b52d25a13da';
   const sealed = sealCollectionEvidence(authKey, id, evidence);
   assert.notDeepEqual(sealCollectionEvidence(authKey, id, evidence), sealed);
-  assert.equal(sealed[0], 1);
+  assert.equal(sealed[0], 2);
   assert.equal(sealed.includes(jpeg), false);
   const key = createHmac('sha256', authKey).update('collection-evidence-key/v1').digest();
   const open = (id) => {
@@ -86,5 +91,9 @@ test('stores encrypted photo and strokes bound to the collection id and stable e
   const decoded = open(id);
   assert.equal(decoded.readUInt32BE(0), jpeg.length);
   assert.deepEqual(decoded.subarray(4, jpeg.length + 4), jpeg);
-  assert.equal(decoded.subarray(jpeg.length + 4).toString(), '[[[1,1],[2,2]]]');
+  const driverLengthOffset = jpeg.length + 4;
+  const driverStart = driverLengthOffset + 4;
+  assert.equal(decoded.readUInt32BE(driverLengthOffset), jpeg.length);
+  assert.deepEqual(decoded.subarray(driverStart, driverStart + jpeg.length), jpeg);
+  assert.equal(decoded.subarray(driverStart + jpeg.length).toString(), '[[[1,1],[2,2]]]');
 });

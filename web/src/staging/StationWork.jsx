@@ -75,7 +75,7 @@ export default function StationWork({ day, enabled, allowNew, onSessionExpired, 
       <h2 ref={heading} tabIndex={-1} className="mb">Verify and record a collection</h2>
       <p className="muted staging-steps" aria-label="Collection steps">
         <span aria-current={!verified && !confirmation ? 'step' : undefined}>1. Enter code</span>
-        <span aria-current={verified && !confirmation ? 'step' : undefined}>2. Verify details and sign</span>
+        <span aria-current={verified && !confirmation ? 'step' : undefined}>2. Verify, photograph and sign</span>
         <span aria-current={confirmation ? 'step' : undefined}>3. Confirmation</span>
       </p>
       {confirmation ? <>
@@ -116,7 +116,7 @@ function OtpForm({ ticket, stationId, onSessionExpired, onVerified, onBusy }) {
   return <>
     {ticket
       ? <Message tone="ok">Ticket <strong>{ticket.ticketNo}</strong> selected. Enter the driver&apos;s one-time code to open its details.</Message>
-      : <p className="muted">Enter the six-digit one-time code from the driver&apos;s booking. You will see the booking details next, verify them and sign for the collection.</p>}
+      : <p className="muted">Enter the six-digit one-time code from the driver&apos;s booking. You will see the booking details next, verify them, take the photos and have the driver sign for the collection.</p>}
     <WriteState write={write} />
     <Form onSubmit={submit} label="Enter collection code" disabled={write.busy}>
       <div className="staging-short"><LabeledField label="One-time collection code">

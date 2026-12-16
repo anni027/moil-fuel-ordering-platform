@@ -8,9 +8,12 @@ const maxSignaturePoints = 2048;
 const pointCoordinate = { type: 'integer', minimum: 0, maximum: 1000 };
 const meter = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
 
-export const collectionBodyLimit = 768 * 1024;
+// Two 512 KiB baseline JPEGs as canonical base64 (4*ceil(512 KiB / 3) chars
+// each), plus the bounded vector signature and JSON envelope.
+export const collectionBodyLimit = 2 * 1024 * 1024;
 export const evidenceFields = {
   openingMeterMl: meter, closingMeterMl: meter, varianceReason: text(300), photoBase64: text(maxPhotoBase64),
+  driverPhotoBase64: text(maxPhotoBase64),
   signature: { type: 'array', minItems: 1, maxItems: maxStrokes,
     items: { type: 'array', minItems: 1, maxItems: maxStrokePoints,
       items: { type: 'array', minItems: 2, maxItems: 2, items: pointCoordinate } } },
@@ -18,8 +21,8 @@ export const evidenceFields = {
 };
 
 export type EvidenceInput = {
-  openingMeterMl: number; closingMeterMl: number; varianceReason?: string;
-  photoBase64: string; signature: unknown; declaration: true;
+  openingMeterMl?: number; closingMeterMl?: number; varianceReason?: string;
+  photoBase64: string; driverPhotoBase64: string; signature: unknown; declaration: true;
 };
 
 export const sha256 = (value: Buffer | string) => createHash('sha256').update(value).digest('hex');
@@ -42,10 +45,18 @@ export function readSignature(signature: unknown) {
 }
 
 export function readEvidence(input: EvidenceInput) {
-  const { openingMeterMl, closingMeterMl, varianceReason: reason, declaration, photoBase64, signature } = input;
-  if (!Number.isSafeInteger(openingMeterMl) || openingMeterMl < 0 ||
-      !Number.isSafeInteger(closingMeterMl) || closingMeterMl <= openingMeterMl) {
-    throw new Problem(422, 'METER_INVALID', 'The closing meter must be greater than the opening meter.');
+  const { openingMeterMl, closingMeterMl, varianceReason: reason, declaration,
+    photoBase64, driverPhotoBase64, signature } = input;
+  let meters = null;
+  if (openingMeterMl !== undefined || closingMeterMl !== undefined) {
+    if (openingMeterMl === undefined || closingMeterMl === undefined) {
+      throw new Problem(422, 'METER_INVALID', 'Provide both the opening and closing meter readings, or neither.');
+    }
+    if (!Number.isSafeInteger(openingMeterMl) || openingMeterMl < 0 ||
+        !Number.isSafeInteger(closingMeterMl) || closingMeterMl <= openingMeterMl) {
+      throw new Problem(422, 'METER_INVALID', 'The closing meter must be greater than the opening meter.');
+    }
+    meters = { openingMeterMl, closingMeterMl, actualMl: closingMeterMl - openingMeterMl };
   }
   if (declaration !== true) throw new Problem(422, 'DECLARATION_REQUIRED', 'Accept the collection declaration.');
   const varianceReason = reason === undefined ? null : reason.normalize('NFC').trim();
@@ -55,9 +66,15 @@ export function readEvidence(input: EvidenceInput) {
   const signatureJson = readSignature(signature);
   if (!signatureJson) throw new Problem(422, 'SIGNATURE_INVALID', 'Provide a bounded vector signature with at least one drawn line.');
   const photo = readCollectionPhoto(photoBase64);
-  if (!photo) throw new Problem(422, 'PHOTO_INVALID', 'Provide a complete baseline JPEG of at most 512 KiB.');
-  return { openingMeterMl, closingMeterMl, varianceReason, actualMl: closingMeterMl - openingMeterMl,
-    photo, signatureJson, photoSha256: sha256(photo.bytes), signatureSha256: sha256(signatureJson) };
+  if (!photo) throw new Problem(422, 'PHOTO_INVALID', 'The meter photo must be a complete baseline JPEG of at most 512 KiB.');
+  const driverPhoto = readCollectionPhoto(driverPhotoBase64);
+  if (!driverPhoto) {
+    throw new Problem(422, 'DRIVER_PHOTO_INVALID', 'Provide a complete baseline JPEG of at most 512 KiB for the driver photo.');
+  }
+  return { openingMeterMl: meters?.openingMeterMl ?? null, closingMeterMl: meters?.closingMeterMl ?? null,
+    varianceReason, actualMl: meters?.actualMl ?? null, photo, driverPhoto, signatureJson,
+    photoSha256: sha256(photo.bytes), driverPhotoSha256: sha256(driverPhoto.bytes),
+    signatureSha256: sha256(signatureJson) };
 }
 
 export function sealCollectionEvidence(authKey: Buffer, collectionId: string, evidence: ReturnType<typeof readEvidence>) {
@@ -65,8 +82,16 @@ export function sealCollectionEvidence(authKey: Buffer, collectionId: string, ev
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, nonce);
   cipher.setAAD(Buffer.from(`collection-evidence/v1:${collectionId}`));
-  const length = Buffer.alloc(4);
-  length.writeUInt32BE(evidence.photo.bytes.length);
-  const chunks = [cipher.update(length), cipher.update(evidence.photo.bytes), cipher.update(evidence.signatureJson), cipher.final()];
-  return Buffer.concat([Buffer.from([1]), nonce, cipher.getAuthTag(), ...chunks]);
+  // Version 2 payload: uint32 meter photo length, meter JPEG bytes, uint32
+  // driver photo length, driver JPEG bytes, then the canonical signature JSON.
+  // Version 1 rows held only the meter photo and signature; nothing reads
+  // sealed rows back through the API, so the distinct version byte is enough.
+  const meterLength = Buffer.alloc(4);
+  meterLength.writeUInt32BE(evidence.photo.bytes.length);
+  const driverLength = Buffer.alloc(4);
+  driverLength.writeUInt32BE(evidence.driverPhoto.bytes.length);
+  const chunks = [cipher.update(meterLength), cipher.update(evidence.photo.bytes),
+    cipher.update(driverLength), cipher.update(evidence.driverPhoto.bytes),
+    cipher.update(evidence.signatureJson), cipher.final()];
+  return Buffer.concat([Buffer.from([2]), nonce, cipher.getAuthTag(), ...chunks]);
 }

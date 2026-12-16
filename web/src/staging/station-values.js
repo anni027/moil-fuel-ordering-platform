@@ -35,20 +35,31 @@ export function normalisedPoint(x, y, rect) {
   return [scale(x, rect.left, rect.width), scale(y, rect.top, rect.height)];
 }
 
-export function collectionPayload(stationId, ticketId, fields, photo, signature, bookedMl) {
+// Local review gate. The manager must confirm every captured item before the
+// submission is even attempted. Returns an empty string when the evidence is
+// complete, otherwise a message safe to show on the tablet.
+export function collectionEvidenceProblem({
+  tankId, meterPhoto, driverPhoto, signature, detailsVerified, declaration,
+}) {
+  if (!tankId) return 'Choose the tank for this collection.';
+  if (!meterPhoto) return 'Take the meter photo before reviewing the collection.';
+  if (!driverPhoto) return 'Take the driver photo before reviewing the collection.';
+  if (!signature.some((stroke) => stroke.length >= 2)) return 'Ask the driver to sign before reviewing the collection.';
+  if (!detailsVerified) return 'Confirm that you have checked the booking details against the driver and vehicle.';
+  if (!declaration) return 'Confirm the staging evidence declaration.';
+  return '';
+}
+
+export function collectionPayload(stationId, ticketId, fields, meterPhoto, driverPhoto, signature) {
   const tankId = fields.get('tankId');
   if (!tankId) throw new Error('Choose the tank for this collection.');
-  const openingMeterMl = scaledInteger(fields.get('opening'), 3, 0, MAX_METER_ML, 'Opening meter');
-  const closingMeterMl = scaledInteger(fields.get('closing'), 3, 0, MAX_METER_ML, 'Closing meter');
-  const actual = closingMeterMl - openingMeterMl;
-  if (actual <= 0) throw new Error('Closing meter must be greater than the opening meter.');
-  if (bookedMl != null && actual !== bookedMl) throw new Error('Actual volume must match the booking exactly.');
-  if (!photo) throw new Error('Select a synthetic meter photo.');
-  if (!signature.some((stroke) => stroke.length >= 2)) throw new Error('Draw a synthetic signature before submitting.');
+  if (!meterPhoto) throw new Error('Select a meter photo.');
+  if (!driverPhoto) throw new Error('Select a driver photo.');
+  if (!signature.some((stroke) => stroke.length >= 2)) throw new Error('Draw the driver signature before submitting.');
   if (fields.get('declaration') !== 'on') throw new Error('Confirm the staging evidence declaration.');
   return {
-    stationId, ticketId, tankId, openingMeterMl, closingMeterMl,
-    photoBase64: photo, signature: signature.filter((stroke) => stroke.length >= 2), declaration: true,
+    stationId, ticketId, tankId, photoBase64: meterPhoto, driverPhotoBase64: driverPhoto,
+    signature: signature.filter((stroke) => stroke.length >= 2), declaration: true,
   };
 }
 

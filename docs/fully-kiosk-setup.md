@@ -39,8 +39,13 @@ version); adjust anything that did not stick in the app's own settings UI.
 
 ## 3. Daily use
 
-- Walk up and work: queue → gate check → OTP code → meter photo (the rear
-  camera opens automatically) → driver signs with the Smart Pen 2.
+- Walk up and work: queue → enter the driver's OTP code (or select the
+  ticket with **Use ticket** and enter its code) → booking details appear →
+  the station manager verifies the company, vehicle, driver, fuel and volume →
+  meter photo (the rear camera opens automatically) → driver photo → the
+  driver signs with the Smart Pen 2 → **Review collection**. Check the
+  booking details, both photos and the driver's signature, then tap
+  **Confirm collection** to record the collection and queue the notification.
 - The pen pairs over Bluetooth and charges magnetically on the tablet's
   side — dock it there between collections.
 - Keep the tablet **plugged in** at the counter. If it reboots, Fully Kiosk

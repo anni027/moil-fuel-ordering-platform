@@ -259,10 +259,6 @@ export function registerStationCollections(api: FastifyInstance, site: Site) {
         if (budget?.locked_until && budget.locked_until > current.now) {
           throw locked(Math.max(1, Math.ceil((budget.locked_until.getTime() - current.now.getTime()) / 1000)));
         }
-        const { rowCount: used } = await db.query(
-          'SELECT generation FROM moil.booking_otp_verifications WHERE ticket_id = $1 AND generation = $2',
-          [ticket.id, generation]);
-        if (used) throw new Problem(409, 'OTP_ALREADY_USED', 'This code generation has already been verified.');
         const candidate = macCode(site.authKey, ticket.id, generation, code);
         const { rows: [comparison] } = await db.query<{ matches: boolean }>(
           'SELECT matches FROM moil.collection_latest_code($1,$2,$3)', [ticket.id, generation, candidate]);
@@ -299,6 +295,11 @@ export function registerStationCollections(api: FastifyInstance, site: Site) {
           ticket = found;
           current = await currentCollectionAfterLock(db, ticket);
           if (!current) throw notFound();
+          // Code rotation shares this lock; the match before locking may be stale.
+          const { rows: [latest] } = await db.query<{ matches: boolean }>(
+            'SELECT matches FROM moil.collection_latest_code($1,$2,$3)',
+            [ticket.id, candidateTicket.generation, candidate]);
+          if (!latest?.matches) throw invalidCode();
           dayId = requireCollectable(current);
           await requireUnheldOrganisation(db, ticket.orgId, 'collection');
           const { rows: [budget] } = await db.query<{ locked_until: Date | null }>(
@@ -306,10 +307,6 @@ export function registerStationCollections(api: FastifyInstance, site: Site) {
           if (budget?.locked_until && budget.locked_until > current.now) {
             throw locked(Math.max(1, Math.ceil((budget.locked_until.getTime() - current.now.getTime()) / 1000)));
           }
-          const { rowCount: used } = await db.query(
-            'SELECT generation FROM moil.booking_otp_verifications WHERE ticket_id = $1 AND generation = $2',
-            [ticket.id, candidateTicket.generation]);
-          if (used) throw new Problem(409, 'OTP_ALREADY_USED', 'This code generation has already been verified.');
           generation = candidateTicket.generation;
           break;
         }
@@ -320,10 +317,15 @@ export function registerStationCollections(api: FastifyInstance, site: Site) {
       // The OTP replaces the old identity form. Record the check-in now so the
       // existing evidence/posting constraints still have a station-day anchor.
       await recordGateCheck(db, ticket, current, dayId, actor.id, context(req, actor));
-      await db.query(`INSERT INTO moil.booking_otp_verifications
-        (ticket_id,generation,station_day_id,verified_by) VALUES ($1,$2,$3,$4)`,
-      [ticket.id, generation, dayId, actor.id]);
-      await audit(db, context(req, actor), 'station.otp_verified', ticket.id,
+      const { rowCount: reverified } = await db.query(`UPDATE moil.booking_otp_verifications
+        SET station_day_id = $3, verified_by = $4, verified_at = statement_timestamp()
+        WHERE ticket_id = $1 AND generation = $2`, [ticket.id, generation, dayId, actor.id]);
+      if (!reverified) {
+        await db.query(`INSERT INTO moil.booking_otp_verifications
+          (ticket_id,generation,station_day_id,verified_by) VALUES ($1,$2,$3,$4)`,
+        [ticket.id, generation, dayId, actor.id]);
+      }
+      await audit(db, context(req, actor), reverified ? 'station.otp_reverified' : 'station.otp_verified', ticket.id,
         { stationId: ticket.stationId, dayId, generation });
       const details = await ticketDetail(db, ticket.id);
       return { data: { ticketId: ticket.id, status: 'otp_verified', dispensingAuthorized: false as const,

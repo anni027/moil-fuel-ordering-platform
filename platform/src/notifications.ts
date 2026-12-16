@@ -102,8 +102,8 @@ export function renderNotification(job: ClaimedJob) {
         `The collection code for your booking was verified at ${station}. ` +
         'Collection is recorded only when the station posts the final collection.' };
     case 'station.collection_posted':
-      return { subject: `Collection completed at ${station}`, body:
-        `Collection completed at ${station}: ${volume} of fuel for ${money}.` +
+      return { subject: `Fuel collected at ${station}`, body:
+        `Fuel was collected at ${station}: ${volume} for ${money}.` +
         (detail.invoiceNo ? ` Invoice ${label(detail.invoiceNo)}.` : '') };
     case 'payment.submitted':
       return { subject: 'Payment awaiting verification', body:

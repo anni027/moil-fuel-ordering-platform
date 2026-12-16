@@ -5,10 +5,16 @@ import { LabeledField, Message } from './controls.jsx';
 import { Form, WriteState } from './workspace-controls.jsx';
 import { useIdempotentWrite } from './workspace-data.js';
 import {
-  MAX_METER_ML, MAX_SIGNATURE_STROKES, MAX_STROKE_POINTS, collectionPayload, compressPhoto, normalisedPoint, scaledInteger,
+  MAX_SIGNATURE_STROKES, MAX_STROKE_POINTS, collectionPayload, compressPhoto, normalisedPoint,
 } from './station-values.js';
 
 const START = [500, 500];
+
+function SignatureLines({ strokes }) {
+  return strokes.map((stroke, i) => <polyline key={i} points={stroke.map((point) => point.join(',')).join(' ')}
+    fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />);
+}
+
 function SignaturePad({ value, onChange, disabled }) {
   const hintId = useId();
   const [cursor, setCursor] = useState(null);
@@ -54,12 +60,12 @@ function SignaturePad({ value, onChange, disabled }) {
   };
 
   return <div>
-    <p className="f">Station manager signature</p>
+    <p className="f">Driver signature</p>
     <p className="f-hint staging-time-note" id={hintId}>
-      Station manager: sign with a finger or stylus, resting your palm on the tablet if you like. Keyboard: use arrows to move and Space to start or end a stroke.
+      Driver: sign with a finger or stylus, resting your palm on the tablet if you like. Keyboard: use arrows to move and Space to start or end a stroke.
     </p>
     <svg className="staging-signature" viewBox="0 0 1000 1000" preserveAspectRatio="none" tabIndex={disabled ? -1 : 0}
-      role="group" aria-label="Station manager signature pad" aria-describedby={hintId} aria-disabled={disabled} onKeyDown={keyboard}
+      role="group" aria-label="Driver signature pad" aria-describedby={hintId} aria-disabled={disabled} onKeyDown={keyboard}
       onBlur={() => { if (pointer.current == null && drawing) end(); setCursor(null); }}
       onPointerDown={(e) => {
         if (disabled || e.button !== 0) return;
@@ -86,8 +92,7 @@ function SignaturePad({ value, onChange, disabled }) {
       }}
       onPointerUp={(e) => { if (pointer.current === e.pointerId) { append(point(e)); end(); } }}
       onLostPointerCapture={end}>
-      {value.map((stroke, i) => <polyline key={i} points={stroke.map((p) => p.join(',')).join(' ')}
-        fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />)}
+      <SignatureLines strokes={value} />
       {cursor && <ellipse cx={cursor[0]} cy={cursor[1]} rx="8" ry="24" fill="none" stroke="currentColor"
         strokeWidth="1" vectorEffect="non-scaling-stroke" />}
     </svg>
@@ -98,23 +103,21 @@ function SignaturePad({ value, onChange, disabled }) {
   </div>;
 }
 
-function difference(opening, closing) {
-  try {
-    return scaledInteger(closing, 3, 0, MAX_METER_ML, 'Closing meter') - scaledInteger(opening, 3, 0, MAX_METER_ML, 'Opening meter');
-  } catch {
-    return null;
-  }
-}
-
 export default function StationEvidence({ day, verified, onSessionExpired, onRecorded, onDiscard }) {
   const [photo, setPhoto] = useState(null);
   const [preparing, setPreparing] = useState(false);
   const [photoError, setPhotoError] = useState('');
+  const [driverPhoto, setDriverPhoto] = useState(null);
+  const [preparingDriver, setPreparingDriver] = useState(false);
+  const [driverPhotoError, setDriverPhotoError] = useState('');
   const [signature, setSignature] = useState([]);
-  const [opening, setOpening] = useState('');
-  const [closing, setClosing] = useState('');
   const [expired, setExpired] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [reviewError, setReviewError] = useState('');
+  const reviewHeading = useRef(null);
+  const reviewButton = useRef(null);
   const photoVersion = useRef(0);
+  const driverPhotoVersion = useRef(0);
   const draftKey = `collection-draft:${verified.ticketId}`;
   const clearDraft = () => {
     try { sessionStorage.removeItem(draftKey); } catch { /* storage unavailable */ }
@@ -128,9 +131,8 @@ export default function StationEvidence({ day, verified, onSessionExpired, onRec
       if (!raw || Date.now() >= verified.expiresAt) return;
       const draft = JSON.parse(raw);
       if (typeof draft.photo === 'string') setPhoto(draft.photo);
-      if (Array.isArray(draft.signature)) setSignature(draft.signature);
-      if (typeof draft.opening === 'string') setOpening(draft.opening);
-      if (typeof draft.closing === 'string') setClosing(draft.closing);
+      if (typeof draft.driverPhoto === 'string') setDriverPhoto(draft.driverPhoto);
+      if (draft.driverPhoto && Array.isArray(draft.signature)) setSignature(draft.signature);
     } catch { /* corrupted draft: start fresh */ }
     // Once per ticket; subsequent changes are saved by the effect below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -139,30 +141,35 @@ export default function StationEvidence({ day, verified, onSessionExpired, onRec
   useEffect(() => {
     try {
       const draft = {
-        opening, closing, signature,
+        signature,
         photo: photo && photo.length < 1_500_000 ? photo : null,
+        driverPhoto: driverPhoto && driverPhoto.length < 1_500_000 ? driverPhoto : null,
       };
       sessionStorage.setItem(draftKey, JSON.stringify(draft));
     } catch { /* quota or storage disabled: continue without a draft */ }
-  }, [opening, closing, signature, photo, draftKey]);
+  }, [signature, photo, driverPhoto, draftKey]);
   const write = useIdempotentWrite(onSessionExpired, 'The confirmation could not be received. Retry the same submission before leaving this page.');
   const tanks = day.tanks.filter((tank) => !verified.product || tank.product === verified.product);
-  const actual = difference(opening, closing);
-  const variance = actual > 0 && verified.volumeMl != null && actual !== verified.volumeMl;
-  const meterInput = { type: 'number', inputMode: 'decimal', min: 0, max: MAX_METER_ML / 1000, step: '0.001', required: true };
   const locked = write.busy || write.pending || expired;
 
   useEffect(() => {
     const timer = setTimeout(() => {
       setExpired(true);
       if (!write.pending) {
+        setPreview(null);
         setPhoto(null);
+        setDriverPhoto(null);
         setSignature([]);
       }
       photoVersion.current++;
+      driverPhotoVersion.current++;
     }, Math.max(0, verified.expiresAt - Date.now()));
     return () => clearTimeout(timer);
   }, [verified.expiresAt, write.pending]);
+
+  useEffect(() => {
+    if (preview) reviewHeading.current?.focus();
+  }, [preview]);
 
   const readPhoto = async (e) => {
     const version = ++photoVersion.current;
@@ -185,18 +192,52 @@ export default function StationEvidence({ day, verified, onSessionExpired, onRec
     }
   };
 
-  const submit = (fields) => {
-    if (!write.pending && (expired || preparing)) return;
+  const readDriverPhoto = async (e) => {
+    const version = ++driverPhotoVersion.current;
+    const input = e.target;
+    const file = input.files?.[0];
+    setDriverPhoto(null);
+    setDriverPhotoError('');
+    setPreparingDriver(Boolean(file));
+    if (!file) return;
+    try {
+      const base64 = await compressPhoto(file);
+      if (version === driverPhotoVersion.current) setDriverPhoto(base64);
+    } catch (error) {
+      if (version === driverPhotoVersion.current) {
+        input.value = '';
+        setDriverPhotoError(error.message);
+      }
+    } finally {
+      if (version === driverPhotoVersion.current) setPreparingDriver(false);
+    }
+  };
+
+  const review = (fields) => {
+    if (locked || preparing || preparingDriver || Date.now() >= verified.expiresAt) return;
+    setReviewError('');
+    try {
+      setPreview(collectionPayload(day.stationId, verified.ticketId, fields, photo, driverPhoto, signature));
+    } catch (error) {
+      setReviewError(error.message);
+    }
+  };
+
+  const confirm = () => {
+    if (write.busy || (!write.pending && (!preview || expired || Date.now() >= verified.expiresAt))) return;
     write.send('/station/collections',
-      () => collectionPayload(day.stationId, verified.ticketId, fields, photo, signature, verified.volumeMl),
+      () => preview,
       (record) => { clearDraft(); onRecorded(record); });
   };
 
+  const previewTank = tanks.find((tank) => tank.id === preview?.tankId);
   return <>
     <div className="row wrap gap-s mb">
       <Chip tone="ok">Code verified in this session</Chip>
     </div>
-    <h3 className="mb-s">Booking details</h3>
+    <h3 ref={reviewHeading} tabIndex={preview ? -1 : undefined} className="mb-s">
+      {preview ? 'Review collection' : 'Booking details'}
+    </h3>
     <dl className="staging-totals mb">
       <div className="stat-row"><dt>Ticket</dt><dd className="mono">{verified.ticketNo}</dd></div>
       <div className="stat-row"><dt>Company</dt><dd>{verified.orgName}</dd></div>
@@ -206,12 +247,14 @@ export default function StationEvidence({ day, verified, onSessionExpired, onRec
       <div className="stat-row"><dt>Booked volume</dt><dd>{litres(verified.volumeMl)}</dd></div>
       <div className="stat-row"><dt>Collection window (Zambia time)</dt><dd>{dt(verified.windowStart)} – {dt(verified.windowEnd)}</dd></div>
       <div className="stat-row"><dt>Booked amount</dt><dd>{money(verified.grossCents)}</dd></div>
+      {preview && <div className="stat-row"><dt>Tank</dt><dd>{previewTank?.code ?? 'Tank no longer available'}</dd></div>}
     </dl>
-    <p className="muted">Record the collection evidence within 30 minutes of verifying the code. Photograph the meter display.</p>
     <WriteState write={write} />
-    {expired && !write.pending && <Message>The verification window ended. Start over with a replacement code from the booking organisation.</Message>}
-    {!tanks.length ? <Empty>No matching tank is configured for this station.</Empty> : <>
-      <Form onSubmit={submit} label="Collection evidence" disabled={locked}>
+    {expired && !write.pending && <Message>The 30-minute verification window ended. Re-enter the booking code and verify again.</Message>}
+    <div hidden={Boolean(preview)}>
+      <p className="muted">Record the collection evidence within 30 minutes of verifying the code. Photograph the meter display and the driver.</p>
+      {!tanks.length ? <Empty>No matching tank is configured for this station.</Empty> :
+      <Form onSubmit={review} label="Collection evidence" disabled={locked || Boolean(preview)}>
         <label className="staging-check"><input type="checkbox" name="detailsVerified" required />
           <span>I have verified the company, vehicle, driver, fuel and volume above against the driver and vehicle at the station.</span>
         </label>
@@ -223,33 +266,58 @@ export default function StationEvidence({ day, verified, onSessionExpired, onRec
             </select>
           </LabeledField>
           <LabeledField label="Meter photo" hint="JPEG, PNG or WebP, up to 15 MB. Resized and converted to JPEG on this device.">
-            <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={readPhoto} required />
+            <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={readPhoto} required={!photo} />
           </LabeledField>
-          <LabeledField label="Opening meter (litres)">
-            <input {...meterInput} name="opening" value={opening} onChange={(e) => setOpening(e.target.value)} />
-          </LabeledField>
-          <LabeledField label="Closing meter (litres)">
-            <input {...meterInput} name="closing" value={closing} onChange={(e) => setClosing(e.target.value)} />
+          <LabeledField label="Driver photo" hint="JPEG, PNG or WebP, up to 15 MB. Resized and converted to JPEG on this device.">
+            <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={readDriverPhoto} required={!driverPhoto} />
           </LabeledField>
         </div>
         <Message>{photoError}</Message>
         {preparing && !expired && <p className="muted" role="status">Preparing image…</p>}
         {photo && <p className="muted" role="status">Meter photo is ready.</p>}
-        {actual != null && <p className="muted" aria-live="polite">Actual volume: {actual > 0 ? litres(actual) : 'Closing meter must be greater than opening meter.'}</p>}
-        {variance && <Message>Actual volume must match the booking exactly.</Message>}
+        <Message>{driverPhotoError}</Message>
+        {preparingDriver && !expired && <p className="muted" role="status">Preparing image…</p>}
+        {driverPhoto && <p className="muted" role="status">Driver photo is ready.</p>}
         <SignaturePad value={signature} onChange={setSignature} disabled={locked} />
         <label className="staging-check"><input type="checkbox" name="declaration" required />
-          <span>I confirm these meter readings are correct, the booking details are verified, and I have signed as the station manager for this collection.</span>
+          <span>I confirm the company, vehicle and driver details have been verified, the meter and driver photos are correct, and the driver has signed for this collection.</span>
         </label>
-        {!write.pending && <div><button className="btn" disabled={preparing || expired || variance}>Submit accounting confirmation</button></div>}
-      </Form>
-      {write.pending && <button type="button" className="btn mt" disabled={write.busy} onClick={() => submit()}>
-        {write.busy ? 'Submitting confirmation…' : 'Retry accounting confirmation'}
-      </button>}
+        <Message>{reviewError}</Message>
+        <div><button ref={reviewButton} className="btn" disabled={preparing || preparingDriver || expired}>Review collection</button></div>
+      </Form>}
+    </div>
+    {preview && <>
+      <div className="grid g2 staging-evidence-preview mb">
+        <figure>
+          <figcaption className="f">Meter photo</figcaption>
+          <img src={`data:image/jpeg;base64,${preview.photoBase64}`} alt="Captured meter display" />
+        </figure>
+        <figure>
+          <figcaption className="f">Driver photo</figcaption>
+          <img src={`data:image/jpeg;base64,${preview.driverPhotoBase64}`} alt="Captured driver photo" />
+        </figure>
+      </div>
+      <figure className="staging-evidence-preview mb">
+        <figcaption className="f">Driver signature</figcaption>
+        <svg className="staging-signature" viewBox="0 0 1000 1000" preserveAspectRatio="none" role="img" aria-label="Captured driver signature">
+          <SignatureLines strokes={preview.signature} />
+        </svg>
+      </figure>
+      {!previewTank && <Message>The selected tank is no longer available. Go back and choose a tank.</Message>}
+      <p className="muted">Confirming records the fuel as collected and queues the collection notification.</p>
+      <div className="row wrap gap-s">
+        <button type="button" className="btn ghost" disabled={locked} onClick={() => {
+          setPreview(null);
+          requestAnimationFrame(() => reviewButton.current?.focus());
+        }}>Back to edit</button>
+        <button type="button" className="btn" disabled={write.busy || (!write.pending && (expired || !previewTank))} onClick={confirm}>
+          {write.busy ? 'Confirming collection…' : write.pending ? 'Retry confirmation' : 'Confirm collection'}
+        </button>
+      </div>
     </>}
     <details className="staging-discard">
       <summary>Discard evidence and start over</summary>
-      <p className="muted mt-s">If you submitted but did not receive a result, retry that submission first. Starting over clears this draft and may require a replacement code.</p>
+      <p className="muted mt-s">If you submitted but did not receive a result, retry that submission first. Starting over clears this draft and returns to code entry.</p>
       <button type="button" className="btn ghost" onClick={() => { clearDraft(); onDiscard(); }} disabled={write.busy}>Discard draft</button>
     </details>
   </>;
@@ -257,7 +325,7 @@ export default function StationEvidence({ day, verified, onSessionExpired, onRec
 
 export function CollectionResult({ confirmation }) {
   return <>
-    <Message tone="ok">Staging accounting confirmation recorded. This is not permission to dispense fuel.</Message>
+    <Message tone="ok">Fuel collection confirmed. The collection notification is queued.</Message>
     <dl className="staging-totals">
       <div className="stat-row"><dt>Collected volume</dt><dd>{litres(confirmation.actualMl)}</dd></div>
       <div className="stat-row"><dt>Gross amount</dt><dd>{money(confirmation.grossCents)}</dd></div>

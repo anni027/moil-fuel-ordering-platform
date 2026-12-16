@@ -362,7 +362,7 @@ test('foundation flows against PostgreSQL', async (t) => {
       payload: { ...payload, volumeMl: 10_000, windowStart: new Date(Date.now() + 10 * 60_000).toISOString(),
         windowEnd: new Date(Date.now() + 60 * 60_000).toISOString(), ...overrides },
     }));
-    const currentTicket = await makeTicket('main');
+    const currentTicket = await makeTicket('main', { windowStart: booking.windowStart, windowEnd: booking.windowEnd });
     assert.equal(currentTicket.driverIdRef, undefined);
     assert.equal(currentTicket.driverLicenceRef, undefined);
     const gatePayload = { stationId: lsk.id, ticketRef: currentTicket.ticketNo, vehicleRef: 'abc  123',
@@ -549,6 +549,47 @@ test('foundation flows against PostgreSQL', async (t) => {
       assert.ok(Object.keys(entry.detail).every((key) => ['stationId', 'dayId', 'generation', 'failures'].includes(key)));
     }
 
+    // Discarding the draft after an OTP-first redeem must let the manager
+    // re-enter the same still-valid code; the verification is refreshed
+    // instead of failing with OTP_ALREADY_USED.
+    const redeem = (fields = {}, expected = 200, session = managerSession) => request('POST', '/station/otp/redeem', {
+      cookie: session, expected, payload: { stationId: lsk.id, ticketId: currentTicket.id, code: generation4, ...fields },
+    });
+    const generation5 = await rotate('redeem-reverify');
+    assert.notEqual(generation5, generation4);
+    const wrongCode = generation5 === '000000' ? '000001' : '000000';
+    assert.equal(responseCode(await redeem({ code: wrongCode }, 422)), 'OTP_INVALID');
+    const redeemed = data(await redeem({ code: generation5 }));
+    assert.deepEqual({ ticketId: redeemed.ticketId, status: redeemed.status,
+      dispensingAuthorized: redeemed.dispensingAuthorized },
+    { ticketId: currentTicket.id, status: 'otp_verified', dispensingAuthorized: false });
+    assert.equal(redeemed.details.ticketId, currentTicket.id);
+    assert.equal(redeemed.details.vehicleRef, booking.vehicleRef);
+    assert.equal(redeemed.details.driverName, booking.driverName);
+    assert.equal(redeemed.details.orgName, 'Example 1234567890');
+    assert.ok(new Date(redeemed.expiresAt) > new Date());
+    const reentered = data(await redeem({ code: generation5 }));
+    assert.deepEqual(reentered.details, redeemed.details);
+    const scanned = data(await request('POST', '/station/otp/redeem', {
+      cookie: managerSession, payload: { stationId: lsk.id, code: generation5 },
+    }));
+    assert.deepEqual(scanned.details, redeemed.details);
+    const latestGeneration = (await asStation((client) => client.query(
+      'SELECT generation FROM moil.booking_otp_verifications WHERE ticket_id = $1 ORDER BY generation DESC LIMIT 1',
+      [currentTicket.id]))).rows[0].generation;
+    const stale = await asStation((client) => client.query(`UPDATE moil.booking_otp_verifications
+      SET verified_at = statement_timestamp() - interval '31 minutes'
+      WHERE ticket_id = $1 AND generation = $2`, [currentTicket.id, latestGeneration]));
+    assert.equal(stale.rowCount, 1);
+    const refreshedBefore = Date.now();
+    const refreshed = data(await redeem({ code: generation5 }));
+    assert.deepEqual(refreshed.details, redeemed.details);
+    const verification = (await asStation((client) => client.query(`SELECT verified_by, verified_at
+      FROM moil.booking_otp_verifications WHERE ticket_id = $1 AND generation = $2`,
+    [currentTicket.id, latestGeneration]))).rows[0];
+    assert.equal(verification.verified_by, manager.id);
+    assert.ok(new Date(verification.verified_at).getTime() > refreshedBefore - 5000);
+
     // Kept inline: nested subtests are not scheduled reliably by the test runner
     // used for this repository.
     {
@@ -565,8 +606,8 @@ test('foundation flows against PostgreSQL', async (t) => {
 
       const collection = {
         stationId: lsk.id, ticketId: currentTicket.id, tankId: t1.id,
-         openingMeterMl: 400_000, closingMeterMl: 410_000,
-        photoBase64, signature: [[[12, 20], [150, 300], [430, 400], [600, 245]]], declaration: true,
+        photoBase64, driverPhotoBase64: photoBase64,
+        signature: [[[12, 20], [150, 300], [430, 400], [600, 245]]], declaration: true,
       };
        const key = { 'idempotency-key': 'test-exact-posting-0001' };
       await request('POST', '/station/collections', { cookie: orgSession, headers: key,
@@ -574,9 +615,13 @@ test('foundation flows against PostgreSQL', async (t) => {
        await request('POST', '/station/collections', { cookie: secondManagerSession, headers: key,
          payload: collection, expected: 409 });
        assert.equal(responseCode(await request('POST', '/station/collections', { cookie: managerSession, headers: key,
-         payload: { ...collection, closingMeterMl: 408_000, varianceReason: 'Does not allow a short fill' },
+          payload: { ...collection, openingMeterMl: 400_000, closingMeterMl: 408_000, varianceReason: 'Does not allow a short fill' },
          expected: 422 })), 'EXACT_VOLUME_REQUIRED');
-      const before = data(await request('GET', '/credit/me', { cookie: orgSession }));
+       assert.equal(responseCode(await request('POST', '/station/collections', {
+         cookie: managerSession, headers: key, payload: { ...collection, driverPhotoBase64: 'invalid' }, expected: 422,
+       })), 'DRIVER_PHOTO_INVALID');
+       assert.equal(await ticketStatus(), 'otp_verified');
+       const before = data(await request('GET', '/credit/me', { cookie: orgSession }));
       const posted = await Promise.all([1, 2].map(() => app.inject({
         method: 'POST', url: '/api/v1/station/collections', payload: collection,
         headers: { origin, 'x-requested-with': 'moil', cookie: managerSession, ...key },
@@ -586,9 +631,17 @@ test('foundation flows against PostgreSQL', async (t) => {
       assert.equal(result.id, data(posted[1]).id);
        assert.equal(result.actualMl, 10000);
        assert.equal(result.grossCents, 32500);
-      assert.equal(result.status, 'collected');
-      assert.ok(result.certificateNo && result.invoiceNo);
-      assert.equal(await ticketStatus(), 'collected');
+       assert.equal(result.status, 'collected');
+       assert.equal(result.driverPhotoSha256, result.photoSha256);
+       assert.equal(result.certificate.evidence.signatureBy, 'driver');
+       const { rows: [stored] } = await owner.query(`SELECT opening_meter_ml, closing_meter_ml,
+           get_byte(e.sealed_evidence, 0) AS evidence_version
+         FROM moil.fuel_collections f JOIN moil.fuel_collection_evidence e ON e.collection_id = f.id
+         WHERE f.id = $1`, [result.id]);
+       assert.deepEqual(stored, { opening_meter_ml: null, closing_meter_ml: null, evidence_version: 2 });
+       assert.ok(result.certificateNo && result.invoiceNo);
+       assert.equal(await ticketStatus(), 'collected');
+       assert.equal(responseCode(await redeem({ code: generation5 }, 409)), 'TICKET_NOT_OPEN');
       const after = data(await request('GET', '/credit/me', { cookie: orgSession }));
       assert.equal(after.reservedMl, before.reservedMl - 10000);
        assert.equal(after.availableCents, before.availableCents);
@@ -658,7 +711,8 @@ test('foundation flows against PostgreSQL', async (t) => {
       await request('GET', '/admin/overview', { cookie: orgSession, expected: 403 });
       const notices = data(await request('GET', '/admin/notification-intents', { cookie: adminSession }));
       assert.ok(notices.some((row) => row.event === 'station.reconciliation_variance' && row.channel === 'whatsapp'));
-      assert.ok(notices.some((row) => row.event === 'station.collection_posted' && row.channel === 'email'));
+       assert.deepEqual(notices.filter((row) => row.event === 'station.collection_posted' && row.channel === 'email')
+         .map((row) => row.audience).sort(), ['operators', 'organisation']);
       assert.ok(notices.some((row) => row.event === 'payment.submitted'
         && row.audience === 'operators' && row.channel === 'email'));
       assert.ok(notices.some((row) => row.event === 'payment.verified'

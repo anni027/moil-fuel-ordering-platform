@@ -105,6 +105,9 @@
 .staging-signature { display: block; width: min(100%, 32rem); height: 145px; border: 1px solid #cfcfe0; border-radius: 9px; touch-action: none; color: var(--navy); background: var(--bg); cursor: crosshair; }
 .staging-signature:focus-visible { outline: 2px solid var(--navy); outline-offset: 2px; }
 .staging-signature[aria-disabled='true'] { cursor: not-allowed; }
+.staging-evidence-preview figure, figure.staging-evidence-preview { margin-inline: 0; margin-block-start: 0; }
+.staging-evidence-preview img { display: block; width: 100%; height: clamp(10rem, 32vw, 20rem); object-fit: contain; background: var(--bg); border-radius: 9px; }
+.staging-evidence-preview .staging-signature { cursor: default; touch-action: auto; }
 @media (pointer: coarse) {
   .staging-signature { height: 230px; }
 }

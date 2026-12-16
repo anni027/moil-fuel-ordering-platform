@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ApiError, post, request } from '../src/staging/api.js';
 import { bookingCreatePayload, bookingPreviewPayload, millilitres, zambiaTimestamp } from '../src/staging/booking-values.js';
+import { MAX_PHOTO_BYTES, collectionPayload, compressPhoto } from '../src/staging/station-values.js';
 
 test('booking values convert litres to exact integer millilitres', () => {
   assert.equal(millilitres('0.01'), 10);
@@ -77,4 +78,54 @@ test('staging auth distinguishes a revoked session, network failure and logout',
   await assert.rejects(request('/auth/me'), { name: 'Error', status: 401, code: 'AUTH_REQUIRED' });
   await assert.rejects(request('/auth/me'), (error) => error instanceof ApiError && error.status === 0);
   await assert.rejects(request('/auth/me'), /Cannot reach the staging API/);
+});
+
+test('collection payload sends both photos and the driver signature with no meter readings', () => {
+  const fields = new Map([
+    ['tankId', 'tank-1'],
+    ['declaration', 'on'],
+    // Legacy fields must be ignored even if a stale draft renders them.
+    ['opening', 'not-a-number'],
+    ['closing', '-5'],
+  ]);
+  const signature = [[[0, 0]], [[1, 1], [2, 2], [3, 3]]];
+  const payload = collectionPayload('station-1', 'ticket-1', fields, 'meter-b64', 'driver-b64', signature, 12_500);
+  assert.deepEqual(payload, {
+    stationId: 'station-1',
+    ticketId: 'ticket-1',
+    tankId: 'tank-1',
+    photoBase64: 'meter-b64',
+    driverPhotoBase64: 'driver-b64',
+    signature: [[[1, 1], [2, 2], [3, 3]]],
+    declaration: true,
+  });
+  assert.deepEqual(Object.keys(payload).sort(), [
+    'declaration', 'driverPhotoBase64', 'photoBase64', 'signature', 'stationId', 'tankId', 'ticketId',
+  ]);
+});
+
+test('collection payload requires tank, meter photo, driver photo, signature and declaration', () => {
+  const validFields = new Map([['tankId', 'tank-1'], ['declaration', 'on']]);
+  const validSignature = [[[0, 0], [10, 10]]];
+  const call = (overrides = {}) => collectionPayload(
+    'station-1', 'ticket-1', overrides.fields ?? validFields,
+    overrides.meterPhoto === undefined ? 'meter-b64' : overrides.meterPhoto,
+    overrides.driverPhoto === undefined ? 'driver-b64' : overrides.driverPhoto,
+    overrides.signature ?? validSignature,
+  );
+  assert.throws(() => call({ fields: new Map([['declaration', 'on']]) }), /Choose the tank/);
+  assert.throws(() => call({ meterPhoto: null }), /meter photo/i);
+  assert.throws(() => call({ meterPhoto: '' }), /meter photo/i);
+  assert.throws(() => call({ driverPhoto: null }), /driver photo/i);
+  assert.throws(() => call({ driverPhoto: '' }), /driver photo/i);
+  assert.throws(() => call({ signature: [] }), /driver signature/i);
+  assert.throws(() => call({ signature: [[[0, 0]]] }), /driver signature/i);
+  assert.throws(() => call({ fields: new Map([['tankId', 'tank-1']]) }), /declaration/i);
+  assert.doesNotThrow(() => call());
+});
+
+test('photo compression rejects unsupported or oversized files before decoding', async () => {
+  assert.equal(MAX_PHOTO_BYTES, 192 * 1024);
+  await assert.rejects(compressPhoto({ type: 'image/gif', size: 1024 }), /JPEG, PNG or WebP/);
+  await assert.rejects(compressPhoto({ type: 'image/jpeg', size: 15 * 1024 * 1024 + 1 }), /no larger than 15 MB/);
 });

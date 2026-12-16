@@ -23,17 +23,19 @@ type StoredCollection = {
   id: string; ticketId: string; orgId: string; stationId: string; stationDayId: string; tankId: string;
   bookedMl: string; actualMl: string; grossCents: string; netCents: string; taxCents: string; postedAt: Date;
   certificateNo: string; invoiceNo: string; certificateSha256: string; invoiceSha256: string;
-  photoSha256: string; signatureSha256: string; certificate: object; invoice: object; requestHash: string;
+  photoSha256: string; driverPhotoSha256: string | null; signatureSha256: string;
+  certificate: object; invoice: object; requestHash: string;
 };
 
 const idSchema = objectSchema({ id: uuid });
 const bodySchema = objectSchema({ stationId: uuid, ticketId: uuid, tankId: uuid, ...evidenceFields },
-  ['stationId', 'ticketId', 'tankId', 'openingMeterMl', 'closingMeterMl', 'photoBase64', 'signature', 'declaration']);
+  ['stationId', 'ticketId', 'tankId', 'photoBase64', 'driverPhotoBase64', 'signature', 'declaration']);
 const collectionColumns = `id, ticket_id AS "ticketId", org_id AS "orgId", station_id AS "stationId",
   station_day_id AS "stationDayId", tank_id AS "tankId", booked_ml AS "bookedMl", actual_ml AS "actualMl",
   gross_cents AS "grossCents", net_cents AS "netCents", tax_cents AS "taxCents", posted_at AS "postedAt",
   certificate_no AS "certificateNo", invoice_no AS "invoiceNo", certificate_sha256 AS "certificateSha256",
   invoice_sha256 AS "invoiceSha256", photo_sha256 AS "photoSha256", signature_sha256 AS "signatureSha256",
+  driver_photo_sha256 AS "driverPhotoSha256",
   certificate_snapshot AS certificate, invoice_snapshot AS invoice, request_hash AS "requestHash"`;
 
 function collectionView({ requestHash: _requestHash, bookedMl, actualMl, grossCents, netCents, taxCents,
@@ -92,8 +94,9 @@ export function registerCollectionPosting(api: FastifyInstance, site: Site & { o
       const ticket = await scopedCollectionTicket(db, stationId, ticketId);
       if (!ticket) throw ticketMissing();
       const proof = readEvidence(req.body);
-      const requestHash = sha256(JSON.stringify(['collection-post/v1', stationId, ticketId, tankId,
-        proof.openingMeterMl, proof.closingMeterMl, proof.varianceReason, proof.photoSha256, proof.signatureSha256, true]));
+      const requestHash = sha256(JSON.stringify(['collection-post/v2', stationId, ticketId, tankId,
+        proof.openingMeterMl, proof.closingMeterMl, proof.varianceReason, proof.photoSha256,
+        proof.driverPhotoSha256, proof.signatureSha256, true]));
 
       const current = await currentCollectionAfterLock(db, ticket, true);
       if (!current) throw ticketMissing();
@@ -108,8 +111,10 @@ export function registerCollectionPosting(api: FastifyInstance, site: Site & { o
       if (facts.bookStockMl === null) {
         throw new Problem(409, 'COLLECTION_TANK_INVALID', 'Choose an opened tank at this station for the booked fuel.');
       }
-      const { actualMl, openingMeterMl, closingMeterMl, varianceReason, photo, photoSha256, signatureSha256 } = proof;
+      const { openingMeterMl, closingMeterMl, varianceReason, photo, photoSha256, driverPhoto,
+        driverPhotoSha256, signatureSha256 } = proof;
       const bookedMl = Number(facts.bookedMl);
+      const actualMl = proof.actualMl ?? bookedMl;
       if (actualMl > bookedMl) {
         throw new Problem(422, 'BOOKED_VOLUME_EXCEEDED', 'The dispensed volume exceeds the booking.');
       }
@@ -134,7 +139,9 @@ export function registerCollectionPosting(api: FastifyInstance, site: Site & { o
         postedAt: current.now.toISOString(), product: facts.product, bookedMl, actualMl };
       const certificate = JSON.stringify({ ...snapshot, number: certificateNo, tankId, tankCode: facts.tankCode,
         openingMeterMl, closingMeterMl, varianceReason, declaration: true,
-        evidence: { photoSha256, photoBytes: photo.bytes.length, photoWidth: photo.width, photoHeight: photo.height, signatureSha256 } });
+        evidence: { photoSha256, photoBytes: photo.bytes.length, photoWidth: photo.width, photoHeight: photo.height,
+          driverPhotoSha256, driverPhotoBytes: driverPhoto.bytes.length, driverPhotoWidth: driverPhoto.width,
+          driverPhotoHeight: driverPhoto.height, signatureSha256, signatureBy: 'driver' } });
       const invoice = JSON.stringify({ ...snapshot, number: invoiceNo, taxAuthorised: false, currency: 'USD',
         rateId: facts.rateId, unitPriceCents, vatBp: facts.vatBp, vatMode: facts.vatMode, ...totals });
       const sealedEvidence = sealCollectionEvidence(site.authKey, id, proof);
@@ -143,14 +150,15 @@ export function registerCollectionPosting(api: FastifyInstance, site: Site & { o
          opening_meter_ml,closing_meter_ml,booked_ml,actual_ml,gross_cents,net_cents,tax_cents,
          variance_reason,declaration,photo_bytes,photo_width,photo_height,photo_sha256,signature_sha256,
          certificate_no,invoice_no,certificate_snapshot,invoice_snapshot,certificate_sha256,invoice_sha256,
-         request_key,request_hash)
+         request_key,request_hash,driver_photo_bytes,driver_photo_width,driver_photo_height,driver_photo_sha256)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,true,$18,$19,$20,$21,$22,
-          $23,$24,$25,$26,$27,$28,$29,$30)
+          $23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)
         ON CONFLICT (posted_by, request_key) DO NOTHING RETURNING ${collectionColumns}`,
       [id, ticketId, facts.orgId, stationId, dayId, tankId, facts.generation, actor.id, current.now,
         openingMeterMl, closingMeterMl, bookedMl, actualMl, totals.grossCents, totals.netCents, totals.taxCents,
         varianceReason, photo.bytes.length, photo.width, photo.height, photoSha256, signatureSha256,
-        certificateNo, invoiceNo, certificate, invoice, sha256(certificate), sha256(invoice), key, requestHash]);
+        certificateNo, invoiceNo, certificate, invoice, sha256(certificate), sha256(invoice), key, requestHash,
+        driverPhoto.bytes.length, driverPhoto.width, driverPhoto.height, driverPhotoSha256]);
       if (!row) {
         // A different station and org can submit the same actor/key without
         // sharing the advisory locks. The unique index is the backstop.
@@ -206,7 +214,9 @@ export function registerCollectionPosting(api: FastifyInstance, site: Site & { o
           const pdf = stagingPdf(certificate ? 'Collection certificate' : 'Collection statement', [
             `Document: ${number}`, `Ticket: ${snapshot.ticketNo}`, `Station: ${snapshot.stationName}`, `Tank: ${snapshot.tankCode}`,
             `Recorded: ${row.postedAt.toISOString()}`, `${snapshot.product}: ${Number(row.actualMl) / 1000} L`,
-            ...(certificate ? [`Photo SHA-256: ${row.photoSha256}`, `Signature SHA-256: ${row.signatureSha256}`]
+            ...(certificate ? [`Meter photo SHA-256: ${row.photoSha256}`,
+              ...(row.driverPhotoSha256 ? [`Driver photo SHA-256: ${row.driverPhotoSha256}`] : []),
+              `Signature SHA-256: ${row.signatureSha256}`]
               : [`Amount: USD $${(Number(row.grossCents) / 100).toFixed(2)}`]),
             `Snapshot SHA-256: ${hash}`,
           ], { qr: reference.href });
