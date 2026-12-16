@@ -89,7 +89,10 @@ export default function StationWork({ day, enabled, allowNew, onSessionExpired, 
           onRecorded?.();
         }} />
       </> : <OtpForm key={version} ticket={selected} stationId={day.stationId} onSessionExpired={onSessionExpired} onBusy={setLocked}
-        onVerified={(details, expiresAt) => { setVerified({ ...details, expiresAt }); queue.reload(); }} />}
+        onVerified={(details, expiresAt) => {
+          setVerified({ ...details, expiresAt: new Date(expiresAt).getTime() });
+          queue.reload();
+        }} />}
       {!verified && !confirmation && selected &&
         <button type="button" className="btn ghost mt" onClick={invalidate} disabled={locked}>Clear selected ticket</button>}
     </Card>}
