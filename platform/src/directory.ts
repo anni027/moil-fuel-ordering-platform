@@ -5,20 +5,20 @@ import { audit, isOperator, mayInvite, roles, type Actor, type Role } from './ac
 import { issueInvitation, issuePasswordReset, renewInvitation } from './accounts.js';
 import { asUser, throttle } from './auth.js';
 import { context, denied, missing, objectSchema, Problem, text, uuid } from './http.js';
-import { parseEmailTransport, sendEmail } from './notifications.js';
+import { parseEmailTransport, parseTransportConfig, sendEmail, sendSms } from './notifications.js';
 
 type Site = { db: Pool; authKey: Buffer };
 type Page = { after?: string };
 type Id = { id: string };
 type Organisation = { legalName: string; tpin: string; sector: string; province: string; email: string; phone: string; whatsappOptIn?: boolean };
 type Station = { code: string; name: string; province: string };
-type UserInvite = { identifier: string; name: string; role: Role; orgId?: string; stationIds?: string[] };
+type UserInvite = { identifier: string; name: string; role: Role; orgId?: string; stationIds?: string[]; notifyEmail?: string };
 
 const pageSchema = objectSchema({ after: uuid }, []);
 const idSchema = objectSchema({ id: uuid });
 const organisationColumns = 'id, legal_name AS "legalName", tpin, sector, province, email, phone, whatsapp_opt_in_at AS "whatsappOptInAt"';
 const stationColumns = 'id, code, name, province';
-const userColumns = `id, name, identifier, role, status, org_id AS "orgId",
+const userColumns = `id, name, identifier, role, status, org_id AS "orgId", contact_email AS "contactEmail",
   (SELECT a.station_id FROM moil.station_assignments a WHERE a.user_id = users.id) AS "stationId"`;
 function noBlank(s: string) {
   const value = s.trim();
@@ -27,6 +27,13 @@ function noBlank(s: string) {
 }
 // Organisation contact details are mandatory and stored normalised: lowercase
 // email, phone in international format without spaces or hyphens.
+function contactEmail(value: string) {
+  const email = value.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Problem(422, 'VALIDATION_FAILED', 'Enter a valid notification email address.');
+  }
+  return email;
+}
 function orgEmail(value: string) {
   const email = value.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -52,28 +59,45 @@ function requireOperator(actor: Actor) {
 
 // Invitations and resets are emailed when an email transport is configured. The
 // token stays in the response as a fallback so an admin can always deliver it.
-async function deliverCredential(kind: 'invitation' | 'reset', identifier: string, token: string) {
-  if (!identifier.includes('@')) return { emailed: false };
-  let transport;
-  try {
-    transport = parseEmailTransport(process.env);
-  } catch {
-    return { emailed: false };
-  }
-  if (transport.kind === 'disabled' || transport.kind === 'dry-run') return { emailed: false };
+async function deliverCredential(kind: 'invitation' | 'reset', identifier: string, token: string,
+    contact?: string | null) {
   const origin = (process.env.MOIL_ORIGIN ?? `http://127.0.0.1:${process.env.MOIL_PORT ?? 8081}`).replace(/\/+$/, '');
   const subject = kind === 'invitation' ? 'Your MOIL portal invitation' : 'Your MOIL password reset';
   const text = kind === 'invitation'
     ? `You have been invited to the MOIL portal.\n\nOpen ${origin} and choose "Accept an invitation", then paste this one-time token:\n\n${token}\n\nIt can be used once and expires soon.`
     : `A password reset was requested for your MOIL account.\n\nOpen ${origin} and choose "Reset password", then paste this one-time token:\n\n${token}\n\nIf you did not request it, ignore this email.`;
+  // Email identifiers get the credential by email; phone sign-ins fall back to
+  // their contact email, then to SMS (which needs a paid Twilio account to
+  // carry custom text such as the token).
+  const emailTo = identifier.includes('@') ? identifier : contact?.trim().toLowerCase();
+  if (emailTo) {
+    let transport;
+    try {
+      transport = parseEmailTransport(process.env);
+    } catch {
+      return { emailed: false };
+    }
+    if (transport.kind === 'disabled' || transport.kind === 'dry-run') return { emailed: false };
+    try {
+      await sendEmail({ email: transport, whatsapp: { kind: 'disabled' }, sms: { kind: 'disabled' } },
+        { to: emailTo, subject, text });
+      return { emailed: true, emailedTo: emailTo };
+    } catch (error) {
+      console.error(JSON.stringify({ event: 'credential_email_failed', kind,
+        message: error instanceof Error ? error.message : String(error) }));
+      return { emailed: false };
+    }
+  }
+  if (!identifier.startsWith('+')) return { emailed: false };
   try {
-    await sendEmail({ email: transport, whatsapp: { kind: 'disabled' }, sms: { kind: 'disabled' } },
-      { to: identifier, subject, text });
-    return { emailed: true };
+    const config = parseTransportConfig(process.env);
+    if (config.sms.kind === 'disabled' || config.sms.kind === 'dry-run') return { emailed: false, texted: false };
+    await sendSms(config, { to: identifier, text: `${subject}\n\n${text}` });
+    return { emailed: false, texted: true };
   } catch (error) {
-    console.error(JSON.stringify({ event: 'credential_email_failed', kind,
+    console.error(JSON.stringify({ event: 'credential_sms_failed', kind,
       message: error instanceof Error ? error.message : String(error) }));
-    return { emailed: false };
+    return { emailed: false, texted: false };
   }
 }
 
@@ -161,11 +185,13 @@ export function registerDirectory(api: FastifyInstance, site: Site) {
     schema: { body: objectSchema({
       identifier: text(254), name: text(120), role: { type: 'string', enum: roles }, orgId: uuid,
       stationIds: { type: 'array', items: uuid, minItems: 1, maxItems: 1 },
+      notifyEmail: text(254),
     }, ['identifier', 'name', 'role']) },
   }, async (req, reply) => {
     await throttle(site, 'user-invite-ip', req.ip, 25, 60);
     const data = await asUser(site, req, async (db, actor) => {
-      const { identifier, name, role, orgId = null, stationIds } = req.body;
+      const { identifier, name, role, orgId = null, stationIds, notifyEmail } = req.body;
+      const contact = notifyEmail?.trim() ? contactEmail(notifyEmail) : null;
       if (!mayInvite(actor, role, orgId)) {
         if (actor.role === 'org_admin' && orgId && orgId !== actor.orgId) throw missing();
         throw denied();
@@ -189,8 +215,9 @@ export function registerDirectory(api: FastifyInstance, site: Site) {
         const stations = await db.query('SELECT id FROM moil.stations WHERE id = ANY($1::uuid[])', [stationIds]);
         if (stations.rowCount !== stationIds.length) throw missing();
       }
-      const invite = await issueInvitation(db, context(req, actor), { identifier, name, role, orgId, stationIds });
-      return { ...invite, ...await deliverCredential('invitation', invite.identifier, invite.activationToken) };
+      const invite = await issueInvitation(db, context(req, actor),
+        { identifier, name, role, orgId, stationIds, contactEmail: contact });
+      return { ...invite, ...await deliverCredential('invitation', invite.identifier, invite.activationToken, contact) };
     });
     return reply.code(201).send({ data });
   });
@@ -200,13 +227,13 @@ export function registerDirectory(api: FastifyInstance, site: Site) {
       await throttle(site, 'user-invite-ip', req.ip, 25, 60);
       return await asUser(site, req, async (db, actor) => {
         if (!isOperator(actor.role) && actor.role !== 'org_admin') throw denied();
-        const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string; identifier: string }>(`
-          SELECT role, org_id, status, identifier FROM moil.users WHERE id = $1 AND ($2::uuid IS NULL OR org_id = $2) FOR UPDATE`,
+        const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string; identifier: string; contact_email: string | null }>(`
+          SELECT role, org_id, status, identifier, contact_email FROM moil.users WHERE id = $1 AND ($2::uuid IS NULL OR org_id = $2) FOR UPDATE`,
           [req.params.id, actor.orgId]);
         if (!user || !mayInvite(actor, user.role, user.org_id)) throw missing();
         if (user.status !== 'invited') throw new Problem(409, 'INVITE_ALREADY_ACCEPTED', 'The user has already been activated.');
         const credential = await renewInvitation(db, context(req, actor), req.params.id);
-        return { data: { ...credential, ...await deliverCredential('invitation', user.identifier, credential.activationToken) } };
+        return { data: { ...credential, ...await deliverCredential('invitation', user.identifier, credential.activationToken, user.contact_email) } };
       });
     });
 
@@ -214,14 +241,14 @@ export function registerDirectory(api: FastifyInstance, site: Site) {
     await throttle(site, 'password-reset-issue-ip', req.ip, 20, 60);
     return asUser(site, req, async (db, actor) => {
       if (!isOperator(actor.role) && actor.role !== 'org_admin') throw denied();
-      const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string; identifier: string }>(`
-        SELECT role,org_id,status,identifier FROM moil.users WHERE id = $1 AND ($2::uuid IS NULL OR org_id = $2) FOR UPDATE`,
+      const { rows: [user] } = await db.query<{ role: Role; org_id: string | null; status: string; identifier: string; contact_email: string | null }>(`
+        SELECT role,org_id,status,identifier,contact_email FROM moil.users WHERE id = $1 AND ($2::uuid IS NULL OR org_id = $2) FOR UPDATE`,
       [req.params.id, actor.orgId]);
       if (!user || actor.id === req.params.id || !mayInvite(actor, user.role, user.org_id)
           || (actor.role === 'org_admin' && user.role === 'org_admin')) throw missing();
       if (user.status !== 'active') throw new Problem(409, 'ACCOUNT_NOT_ACTIVE', 'Only active accounts can reset their password.');
       const credential = await issuePasswordReset(db, context(req, actor), req.params.id);
-      return { data: { ...credential, ...await deliverCredential('reset', user.identifier, credential.resetToken) } };
+      return { data: { ...credential, ...await deliverCredential('reset', user.identifier, credential.resetToken, user.contact_email) } };
     }, 10);
   });
 

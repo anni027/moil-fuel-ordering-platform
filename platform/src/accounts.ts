@@ -4,7 +4,7 @@ import { audit, type AuditContext, type Role } from './access.js';
 import { newToken, normalizeIdentifier, tokenHash } from './credentials.js';
 import { Problem } from './http.js';
 
-export type Invite = { identifier: string; name: string; role: Role; orgId: string | null; stationIds?: string[] };
+export type Invite = { identifier: string; name: string; role: Role; orgId: string | null; stationIds?: string[]; contactEmail?: string | null };
 
 export async function issueInvitation(db: PoolClient, ctx: AuditContext, invite: Invite) {
   const identifier = normalizeIdentifier(invite.identifier);
@@ -12,8 +12,8 @@ export async function issueInvitation(db: PoolClient, ctx: AuditContext, invite:
   if (!identifier || !name) throw new Problem(422, 'VALIDATION_FAILED', 'Enter a name and a valid email or international phone number.');
 
   const id = randomUUID();
-  await db.query(`INSERT INTO moil.users (id, identifier, name, role, org_id, status, created_by)
-    VALUES ($1,$2,$3,$4,$5,'invited',$6)`, [id, identifier, name, invite.role, invite.orgId, ctx.actor?.id ?? null]);
+  await db.query(`INSERT INTO moil.users (id, identifier, name, role, org_id, status, created_by, contact_email)
+    VALUES ($1,$2,$3,$4,$5,'invited',$6,$7)`, [id, identifier, name, invite.role, invite.orgId, ctx.actor?.id ?? null, invite.contactEmail ?? null]);
   for (const stationId of invite.stationIds ?? []) {
     await db.query('INSERT INTO moil.station_assignments (user_id,station_id) VALUES ($1,$2)', [id, stationId]);
   }

@@ -251,8 +251,10 @@ export function Users({ actor, onSessionExpired }) {
   const invite = (fields, form) => write.submit(async () => {
     if (role.startsWith('org_') && !team && !orgId) throw new Error('Select an organisation for this user.');
     if (role === 'station_manager' && !assigned) throw new Error('Assign one station.');
+    const notifyEmail = value(fields, 'notifyEmail');
     const { data } = await post('/users', {
       name: value(fields, 'name'), identifier: value(fields, 'identifier'), role,
+      ...(notifyEmail && { notifyEmail }),
       ...(role.startsWith('org_') && { orgId: team ? actor.orgId : orgId }),
       ...(role === 'station_manager' && { stationIds: [assigned] }),
     });
@@ -301,8 +303,10 @@ export function Users({ actor, onSessionExpired }) {
   return <>
     {token && <Card title={token.resetToken ? 'Password reset token' : 'Invitation token'}>
       {token.emailed
-        ? <p>The {(token.resetToken ? 'password reset' : 'invitation')} was emailed to <strong>{token.identifier}</strong>. The token below is a fallback if it does not arrive.</p>
-        : <p>Share this token privately with <strong>{token.identifier}</strong>. It expires {dt(token.expiresAt)} (Zambia time) and will not appear in the user list.</p>}
+        ? <p>The {(token.resetToken ? 'password reset' : 'invitation')} was emailed to <strong>{token.emailedTo ?? token.identifier}</strong>. The token below is a fallback if it does not arrive.</p>
+        : token.texted
+          ? <p>The invitation was sent by SMS to <strong>{token.identifier}</strong>. The token below is a fallback.</p>
+          : <p>No email or SMS was sent to <strong>{token.identifier}</strong> — share this token privately with them. It expires {dt(token.expiresAt)} (Zambia time) and will not appear in the user list.</p>}
       <output className="mono staging-wrap" aria-label={token.resetToken ? 'Password reset token' : 'Activation token'}>
         {token.resetToken ?? token.activationToken}
       </output>
@@ -366,6 +370,10 @@ export function Users({ actor, onSessionExpired }) {
         <div className="grid g2">
           {textField('name', 'Full name', 120)}
           {textField('identifier', 'Email or international phone number', 254)}
+          <LabeledField label="Contact email (optional)"
+            hint="Used to email the invitation when the sign-in identifier is a phone number.">
+            <input name="notifyEmail" type="email" maxLength={254} autoComplete="off" />
+          </LabeledField>
           <LabeledField label="Role">
             <select name="role" value={role} onChange={(e) => { setRole(e.target.value); setAssigned(''); setOrgId(''); }} required>
               <option value="">Choose role</option>
