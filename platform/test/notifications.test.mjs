@@ -381,6 +381,38 @@ test('email is sent through Brevo with the api key and recorded by message id', 
   }
 });
 
+test('collection email attaches the certificate and statement as downloadable PDFs', async (t) => {
+  const row = job({ event: 'station.collection_posted' });
+  const db = fakeDb([row]);
+  const query = db.query;
+  db.query = (sql, values) => {
+    if (!sql.includes('collection_email_document_details')) return query(sql, values);
+    assert.deepEqual(values, [row.delivery_id]);
+    return Promise.resolve({ rows: [{
+      certificate: { ticketNo: 'TKT-01', stationName: 'Lusaka Depot', product: 'DIESEL', tankCode: 'D1' },
+      certificateNo: 'STG-CERT-01', invoiceNo: 'STG-INV-01', certificateSha256: 'c', invoiceSha256: 'i',
+      postedAt: new Date('2026-12-16T12:00:00Z'), actualMl: '40000', grossCents: '1120000',
+      photoSha256: 'm', driverPhotoSha256: 'd', signatureSha256: 's',
+    }] });
+  };
+  const sent = t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ messageId: 'collection-email' })));
+  const config = parseTransportConfig({
+    MOIL_EMAIL_TRANSPORT: 'brevo', MOIL_BREVO_API_KEY: 'key', MOIL_BREVO_FROM: 'ops@example.test',
+  });
+  const summary = await runNotificationWorker({ db, config });
+  assert.equal(summary.sent, 1);
+  assert.equal(db.finished[0].providerId, 'collection-email');
+  assert.equal(sent.mock.callCount(), 1);
+  const payload = JSON.parse(sent.mock.calls[0].arguments[1].body);
+  assert.deepEqual(payload.to, [{ email: row.recipient }]);
+  assert.match(payload.textContent, /certificate and statement are attached/);
+  assert.deepEqual(payload.attachment.map(({ name }) => name), ['STG-CERT-01.pdf', 'STG-INV-01.pdf']);
+  const [certificate, statement] = payload.attachment.map(({ content }) => Buffer.from(content, 'base64').toString());
+  assert.match(certificate, /^%PDF-.*\n[\s\S]*Collection certificate/);
+  assert.match(statement, /^%PDF-.*\n[\s\S]*Collection statement/);
+  assert.match(statement, /Amount: USD \$11200\.00/);
+});
+
 test('the notification loop forwards codeKey so ticket.code_issued is unsealed in local mode', async () => {
   const original = globalThis.fetch;
   const calls = [];

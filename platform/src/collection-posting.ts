@@ -5,11 +5,11 @@ import { audit, isOperator } from './access.js';
 import { asUser } from './auth.js';
 import { idempotencyKey } from './bookings.js';
 import { priceBooking, type Product, type VatMode } from './booking-money.js';
+import { collectionDocument, type CollectionDocumentDetails } from './collection-documents.js';
 import { collectionBodyLimit, evidenceFields, readEvidence, sealCollectionEvidence, sha256, type EvidenceInput } from './collection-evidence.js';
 import { context, denied, missing, objectSchema, Problem, uuid } from './http.js';
 import { requireUnheldOrganisation } from './organisation-holds.js';
 import { currentCollectionAfterLock, requireCollectable, scopedCollectionTicket } from './station-collections.js';
-import { stagingPdf } from './staging-pdf.js';
 
 type Site = { db: Pool; authKey: Buffer };
 type Id = { id: string };
@@ -19,12 +19,10 @@ type PostingFacts = {
   ticketNo: string; bookedMl: string; bookedCents: string; rateId: string; unitPriceCents: string; vatBp: number;
   vatMode: VatMode; tankCode: string | null; bookStockMl: string | null;
 };
-type StoredCollection = {
+type StoredCollection = CollectionDocumentDetails & {
   id: string; ticketId: string; orgId: string; stationId: string; stationDayId: string; tankId: string;
-  bookedMl: string; actualMl: string; grossCents: string; netCents: string; taxCents: string; postedAt: Date;
-  certificateNo: string; invoiceNo: string; certificateSha256: string; invoiceSha256: string;
-  photoSha256: string; driverPhotoSha256: string | null; signatureSha256: string;
-  certificate: object; invoice: object; requestHash: string;
+  bookedMl: string; netCents: string; taxCents: string;
+  invoice: object; requestHash: string;
 };
 
 const idSchema = objectSchema({ id: uuid });
@@ -206,21 +204,8 @@ export function registerCollectionPosting(api: FastifyInstance, site: Site & { o
           const { rows: [row] } = await db.query<StoredCollection>(`SELECT ${collectionColumns}
             FROM moil.fuel_collections WHERE ${station ? 'id' : 'ticket_id'} = $1`, [req.params.id]);
           if (!row) throw missing();
-          const certificate = req.params.kind === 'certificate';
-          const snapshot = row.certificate as { ticketNo: string; stationName: string; product: string; tankCode: string };
-          const number = certificate ? row.certificateNo : row.invoiceNo;
-          const hash = certificate ? row.certificateSha256 : row.invoiceSha256;
           const reference = new URL(`/api/v1${prefix}/${req.params.id}${station ? '' : '/collection'}`, site.origin);
-          const pdf = stagingPdf(certificate ? 'Collection certificate' : 'Collection statement', [
-            `Document: ${number}`, `Ticket: ${snapshot.ticketNo}`, `Station: ${snapshot.stationName}`, `Tank: ${snapshot.tankCode}`,
-            `Recorded: ${row.postedAt.toISOString()}`, `${snapshot.product}: ${Number(row.actualMl) / 1000} L`,
-            ...(certificate ? [`Meter photo SHA-256: ${row.photoSha256}`,
-              ...(row.driverPhotoSha256 ? [`Driver photo SHA-256: ${row.driverPhotoSha256}`] : []),
-              `Signature SHA-256: ${row.signatureSha256}`]
-              : [`Amount: USD $${(Number(row.grossCents) / 100).toFixed(2)}`]),
-            `Snapshot SHA-256: ${hash}`,
-          ], { qr: reference.href });
-          return { number, pdf };
+          return collectionDocument(row, req.params.kind, reference.href);
         });
         return reply.type('application/pdf').header('Content-Disposition', `attachment; filename="${document.number}.pdf"`).send(document.pdf);
       });

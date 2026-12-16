@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { isOperator } from './access.js';
 import { asUser } from './auth.js';
+import { collectionDocument, type CollectionDocumentDetails } from './collection-documents.js';
 import { openCode } from './collection-fields.js';
 import { objectSchema, Problem } from './http.js';
 
@@ -218,7 +219,10 @@ async function graphToken(config: Extract<EmailTransport, { kind: 'graph' }>, fe
   return payload.access_token;
 }
 
-export async function sendEmail(config: TransportConfig, message: { to: string; subject: string; text: string },
+type EmailAttachment = { name: string; content: string };
+
+export async function sendEmail(config: TransportConfig,
+    message: { to: string; subject: string; text: string; attachments?: EmailAttachment[] },
     fetchImpl: FetchLike = fetch) {
   if (config.email.kind === 'brevo') {
     const response = await fetchImpl('https://api.brevo.com/v3/smtp/email', {
@@ -228,7 +232,8 @@ export async function sendEmail(config: TransportConfig, message: { to: string; 
         sender: { email: config.email.sender },
         to: [{ email: message.to }],
         subject: message.subject,
-        textContent: message.text,
+         textContent: message.text,
+        attachment: message.attachments,
       }),
     });
     if (!response.ok) throw new Error(`Brevo send failed with status ${response.status}.`);
@@ -244,6 +249,9 @@ export async function sendEmail(config: TransportConfig, message: { to: string; 
         from: { email: config.email.sender },
         subject: message.subject,
         content: [{ type: 'text/plain', value: message.text }],
+        attachments: message.attachments?.map(({ name, content }) => ({
+          filename: name, content, type: 'application/pdf', disposition: 'attachment',
+        })),
       }),
     });
     if (!response.ok) throw new Error(`SendGrid send failed with status ${response.status}.`);
@@ -257,7 +265,10 @@ export async function sendEmail(config: TransportConfig, message: { to: string; 
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         message: { subject: message.subject, body: { contentType: 'Text', content: message.text },
-          toRecipients: [{ emailAddress: { address: message.to } }] },
+           toRecipients: [{ emailAddress: { address: message.to } }],
+           attachments: message.attachments?.map(({ name, content }) => ({
+             '@odata.type': '#microsoft.graph.fileAttachment', name, contentType: 'application/pdf', contentBytes: content,
+           })) },
         saveToSentItems: false,
       }),
     });
@@ -369,7 +380,19 @@ export async function runNotificationWorker(input: {
       }
       const message = renderNotification(job);
       if (job.channel === 'email') {
-        const sent = await sendEmail(config, { to: job.recipient, subject: message.subject, text: message.body });
+        let text = message.body;
+        let attachments: EmailAttachment[] | undefined;
+        if (job.event === 'station.collection_posted') {
+          const { rows: [details] } = await db.query('SELECT * FROM moil.collection_email_document_details($1)',
+            [job.delivery_id]) as { rows: CollectionDocumentDetails[] };
+          if (!details) throw new Error('Collection documents are unavailable for this delivery.');
+          attachments = (['certificate', 'invoice'] as const).map((kind) => {
+            const { number, pdf } = collectionDocument(details, kind);
+            return { name: `${number}.pdf`, content: pdf.toString('base64') };
+          });
+          text += '\n\nYour collection certificate and statement are attached as PDFs.';
+        }
+        const sent = await sendEmail(config, { to: job.recipient, subject: message.subject, text, attachments });
         await finish(job, 'sent', undefined, sent.id);
         result.sent += 1;
       } else if (job.channel === 'sms') {

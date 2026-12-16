@@ -783,22 +783,38 @@ test('foundation flows against PostgreSQL', async (t) => {
       await request('GET', statementPath, { cookie: managerSession, expected: 403 });
       await request('POST', statementPath, { cookie: orgSession, expected: 403, payload: statementBody });
 
-      // The outbox worker claims delivery jobs and operators can inspect attempts.
-      const claimed = [];
+       // The outbox worker claims delivery jobs and operators can inspect attempts.
+       const claimed = [];
+       let collectionEmails = 0;
       for (;;) {
         const batch = await transaction(db, async (client) => (await client.query(
           'SELECT * FROM moil.claim_notification_jobs(100)')).rows);
         if (!batch.length) break;
         claimed.push(...batch);
         await transaction(db, async (client) => {
-          for (const row of batch) {
-            await client.query('SELECT moil.finish_notification_job($1, $2, $3, $4)',
-              [row.delivery_id, 'skipped', 'integration_test', null]);
+           for (const row of batch) {
+             const documents = await client.query('SELECT * FROM moil.collection_email_document_details($1)', [row.delivery_id]);
+             if (row.event === 'station.collection_posted' && row.channel === 'email' && row.recipient) {
+               collectionEmails++;
+               assert.equal(documents.rowCount, 1);
+               assert.equal(documents.rows[0].certificateNo, result.certificateNo);
+               assert.equal(documents.rows[0].invoiceNo, result.invoiceNo);
+               assert.equal(documents.rows[0].grossCents, '32500');
+             } else {
+               assert.equal(documents.rowCount, 0);
+             }
+             await client.query('SELECT moil.finish_notification_job($1, $2, $3, $4)',
+               [row.delivery_id, 'skipped', 'integration_test', null]);
           }
         });
       }
 
-      assert.ok(claimed.length > 0, 'expected queued notification deliveries');
+       assert.ok(claimed.length > 0, 'expected queued notification deliveries');
+       assert.ok(collectionEmails > 0, 'expected collection emails with access to their documents');
+       const sentCollectionEmail = claimed.find((row) => row.event === 'station.collection_posted'
+         && row.channel === 'email' && row.recipient);
+       assert.equal((await db.query('SELECT * FROM moil.collection_email_document_details($1)',
+         [sentCollectionEmail.delivery_id])).rowCount, 0);
       assert.ok(claimed.some((row) => row.event === 'payment.verified' && row.recipient), 'non-ticket org notice claimed');
       assert.ok(claimed.some((row) => row.event === 'station.reconciliation_variance' && row.recipient), 'non-ticket operator notice claimed');
 
