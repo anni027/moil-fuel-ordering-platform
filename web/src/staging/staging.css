@@ -93,6 +93,7 @@
 .staging-quote { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 18px; }
 .staging-totals { max-width: 440px; }
 .staging-totals dd { margin: 0; text-align: end; }
+.order-fields dd { min-width: 0; overflow-wrap: anywhere; }
 .staging-otp { display: block; max-width: 320px; font-size: 1.5rem; }
 .staging-workspace { grid-template-columns: minmax(0, 1fr); }
 .staging-workspace > .alert { margin-bottom: 0; }

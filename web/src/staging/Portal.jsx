@@ -11,6 +11,7 @@ import Controls from './OrgControls.jsx';
 import Reports from './Reports.jsx';
 import Credit from './Credit.jsx';
 import { Organisations, Stations, Users } from './AdminDirectory.jsx';
+import Orders from './Orders.jsx';
 import { exportReport } from './report-export.js';
 import './staging.css';
 
@@ -30,7 +31,8 @@ const paymentRoles = ['org_admin', 'org_finance'];
 
 const workspaceTabs = (role) => {
   if (role === 'super_admin' || role === 'admin') {
-    return [['reports', 'Reports'], ['credit', 'Credit'], ['rates', 'Rates'], ['payments', 'Payments'],
+    return [['reports', 'Reports'], ...(role === 'super_admin' ? [['orders', 'Orders']] : []),
+      ['credit', 'Credit'], ['rates', 'Rates'], ['payments', 'Payments'],
       ['controls', 'Controls'], ['directory', 'Directory']];
   }
   if (role === 'station_manager') return [['day', 'Station day'], ['rates', 'Rates']];
@@ -41,7 +43,7 @@ const workspaceTabs = (role) => {
 
 // One icon per workspace section, mirroring the reference's menu glyphs.
 const sectionIcons = {
-  reports: 'chart', credit: 'wallet', rates: 'gauge', payments: 'book',
+  reports: 'chart', orders: 'list', credit: 'wallet', rates: 'gauge', payments: 'book',
   controls: 'gear', directory: 'users', team: 'users', day: 'tank', fuel: 'drops',
 };
 
@@ -292,7 +294,9 @@ export default function Portal() {
             <div className="app-search">
               <Icon name="search" size={15} />
               <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search this workspace…" aria-label="Search this workspace" />
+                placeholder={active === 'orders' ? 'Search all orders…' : 'Search this workspace…'}
+                aria-label={active === 'orders' ? 'Search all orders' : 'Search this workspace'}
+                maxLength={active === 'orders' ? 160 : undefined} />
             </div>
             <div className="app-top-actions">
               {isAdmin && <ActivityBell onSessionExpired={sessionExpired} onOpenAudit={() => openLedger('audit')} />}
@@ -306,6 +310,7 @@ export default function Portal() {
             <SearchCtx.Provider value={query}>
               {active === 'reports' && <Reports onSessionExpired={sessionExpired} ledgerTab={ledgerTab}
                 onLedgerTab={setLedgerTab} ledgerFocus={ledgerFocus} />}
+              {active === 'orders' && <Orders query={query} onSessionExpired={sessionExpired} />}
               {active === 'credit' && <Credit onSessionExpired={sessionExpired} />}
               {active === 'rates' && <Rates actor={actor} onSessionExpired={sessionExpired} />}
               {active === 'payments' && <Payments actor={actor} onSessionExpired={sessionExpired} />}

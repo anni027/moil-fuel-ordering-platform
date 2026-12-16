@@ -14,6 +14,8 @@ import { lusakaDate } from './station-days.js';
 type Site = { db: Pool; authKey: Buffer };
 type Id = { id: string };
 type Page = { after?: string };
+const orderStatuses = ['booked', 'checked_in', 'otp_verified', 'collected', 'cancelled', 'expired'] as const;
+type OrderPage = Page & { search?: string; status?: typeof orderStatuses[number] };
 type Rate = { id: string; stationId: string; stationCode: string; stationName: string; product: Product;
   unitPriceCents: string; vatBp: number; vatMode: VatMode; publishedAt: Date };
 type RateInput = { stationId: string; product: Product; unitPriceCents: number; vatBp: number; vatMode: VatMode };
@@ -40,18 +42,20 @@ const draftFields = {
 const rateColumns = `id, station_id AS "stationId", station_code AS "stationCode", station_name AS "stationName", product,
   unit_price_cents AS "unitPriceCents", vat_bp AS "vatBp", vat_mode AS "vatMode",
   published_at AS "publishedAt"`;
-const queueColumns = `t.id, 'TKT-' || r.station_code || '-' || to_char(t.local_date, 'YYYY') || '-' ||
-    lpad(t.number::text, greatest(6,length(t.number::text)), '0') AS "ticketNo",
-  t.station_id AS "stationId", r.station_code AS "stationCode", t.product, t.volume_ml AS "volumeMl",
-  t.window_start AS "windowStart", t.window_end AS "windowEnd", t.expires_at AS "expiresAt",
-  CASE WHEN f.ticket_id IS NOT NULL THEN 'collected'
+const ticketNumber = `'TKT-' || r.station_code || '-' || to_char(t.local_date, 'YYYY') || '-' ||
+  lpad(t.number::text, greatest(6,length(t.number::text)), '0')`;
+const ticketStatus = `CASE WHEN f.ticket_id IS NOT NULL THEN 'collected'
     WHEN c.ticket_id IS NOT NULL THEN 'cancelled'
     WHEN t.expires_at <= statement_timestamp() THEN 'expired'
     WHEN EXISTS (SELECT 1 FROM moil.booking_otp_verifications v WHERE v.ticket_id = t.id AND v.generation =
       (SELECT generation FROM moil.collection_latest_code(t.id, NULL, NULL))) THEN 'otp_verified'
     WHEN EXISTS (SELECT 1 FROM moil.booking_gate_checks g WHERE g.ticket_id = t.id
       AND g.business_date = (statement_timestamp() AT TIME ZONE 'Africa/Lusaka')::date) THEN 'checked_in'
-    ELSE 'booked' END AS status`;
+    ELSE 'booked' END`;
+const queueColumns = `t.id, ${ticketNumber} AS "ticketNo",
+  t.station_id AS "stationId", r.station_code AS "stationCode", t.product, t.volume_ml AS "volumeMl",
+  t.window_start AS "windowStart", t.window_end AS "windowEnd", t.expires_at AS "expiresAt",
+  ${ticketStatus} AS status`;
 const ticketColumns = `${queueColumns}, t.rate_id AS "rateId",
   t.net_cents AS "netCents", t.tax_cents AS "taxCents", t.gross_cents AS "grossCents",
   t.vehicle_ref AS "vehicleRef", t.driver_name AS "driverName", t.org_id AS "orgId", t.created_by AS "createdBy",
@@ -59,6 +63,14 @@ const ticketColumns = `${queueColumns}, t.rate_id AS "rateId",
 const ticketTables = `FROM moil.booking_tickets t JOIN moil.booking_rates r ON r.id = t.rate_id
   LEFT JOIN moil.booking_cancellations c ON c.ticket_id = t.id
   LEFT JOIN moil.fuel_collections f ON f.ticket_id = t.id`;
+const orderColumns = `o.legal_name AS "companyName", r.station_name AS "stationName"`;
+const orderTables = `${ticketTables} JOIN moil.organisations o ON o.id = t.org_id`;
+type OrderSummary = Ticket & { companyName: string; stationName: string; createdAt: Date; grossCents: string };
+type OrderDetail = StoredTicket & Pick<OrderSummary, 'companyName' | 'stationName'> & {
+  bookerName: string | null; cancelledAt: Date | null; unitPriceCents: string;
+  collection: { postedAt: string; actualMl: number; grossCents: number; tankCode: string;
+    confirmedBy: string | null; certificateNo: string; statementNo: string } | null;
+};
 const rateJson = (r: Rate) => ({ ...r, unitPriceCents: Number(r.unitPriceCents), currency: 'USD' });
 
 function moneyView(t: StoredTicket) {
@@ -403,6 +415,50 @@ export function registerBookings(api: FastifyInstance, site: Site & { dualCredit
     async (req) => asUser(site, req, async (db, actor) => {
       const orgId = isOperator(actor.role) ? null : orgFinance(actor);
       return { data: moneyView(await getTicket(db, req.params.id, orgId)) };
+    }));
+
+  api.get<{ Querystring: OrderPage }>('/admin/orders', {
+    schema: { querystring: objectSchema({ after: uuid, search: text(160, 0),
+      status: { type: 'string', enum: orderStatuses } }, []) },
+  }, async (req) => asUser(site, req, async (db, actor) => {
+    if (actor.role !== 'super_admin') throw denied();
+    const { after, search, status } = req.query;
+    const { rows } = await db.query<OrderSummary>(`SELECT ${queueColumns}, ${orderColumns},
+        t.created_at AS "createdAt", t.gross_cents AS "grossCents"
+      ${orderTables}
+      WHERE ($1::uuid IS NULL OR (t.created_at, t.id) <
+        (SELECT p.created_at, p.id FROM moil.booking_tickets p WHERE p.id = $1))
+        AND ($2::text IS NULL OR strpos(lower(${ticketNumber}), lower($2)) > 0
+          OR strpos(lower(o.legal_name), lower($2)) > 0
+          OR strpos(lower(r.station_name), lower($2)) > 0
+          OR strpos(lower(t.vehicle_ref), lower($2)) > 0
+          OR strpos(lower(t.driver_name), lower($2)) > 0)
+        AND ($3::text IS NULL OR ${ticketStatus} = $3)
+      ORDER BY t.created_at DESC, t.id DESC LIMIT 51`, [after ?? null, search?.trim() || null, status ?? null]);
+    return {
+      data: rows.slice(0, 50).map((row) => ({ ...row, volumeMl: Number(row.volumeMl), grossCents: Number(row.grossCents) })),
+      page: { nextCursor: rows.length > 50 ? rows[49].id : null },
+    };
+  }));
+
+  api.get<{ Params: Id }>('/admin/orders/:id', { schema: { params: idSchema } },
+    async (req) => asUser(site, req, async (db, actor) => {
+      if (actor.role !== 'super_admin') throw denied();
+      const { rows: [row] } = await db.query<OrderDetail>(`SELECT ${ticketColumns}, ${orderColumns},
+          u.name AS "bookerName", c.cancelled_at AS "cancelledAt", r.unit_price_cents AS "unitPriceCents",
+          CASE WHEN f.id IS NOT NULL THEN json_build_object(
+            'postedAt', f.posted_at, 'actualMl', f.actual_ml, 'grossCents', f.gross_cents,
+            'tankCode', f.certificate_snapshot ->> 'tankCode', 'confirmedBy', manager.name,
+            'certificateNo', f.certificate_no, 'statementNo', f.invoice_no) END AS collection
+        ${orderTables}
+        LEFT JOIN moil.users u ON u.id = t.created_by
+        LEFT JOIN moil.users manager ON manager.id = f.posted_by
+        WHERE t.id = $1`, [req.params.id]);
+      if (!row) throw missing();
+      const { canReveal: _canReveal, ...booking } = moneyView(row);
+      return { data: { ...booking, companyName: row.companyName, stationName: row.stationName,
+        createdAt: row.createdAt, bookerName: row.bookerName, unitPriceCents: Number(row.unitPriceCents),
+        cancelledAt: row.cancelledAt, collection: row.collection } };
     }));
 
   api.get<{ Params: Id }>('/tickets/:id/print', { schema: { params: idSchema } }, async (req, reply) => {

@@ -341,6 +341,27 @@ test('foundation flows against PostgreSQL', async (t) => {
   });
   const expired = data(await request('GET', `/tickets/${expiredId}`, { cookie: orgSession }));
   assert.equal(expired.status, 'expired');
+  const orders = (query = '') => request('GET', `/admin/orders${query}`, { cookie: superSession });
+  const orderPath = `/admin/orders/${booked.id}`;
+  assert.deepEqual(data(await orders()).map((row) => row.id), [expiredId, booked.id]);
+  assert.deepEqual(data(await orders(`?after=${expiredId}`)).map((row) => row.id), [booked.id]);
+  assert.deepEqual(data(await orders('?search=historical%20not%20found')), []);
+  assert.deepEqual(data(await orders('?search=hist%20123&status=expired')).map((row) => row.id), [expiredId]);
+  assert.deepEqual(data(await orders(`?search=${booked.ticketNo}&status=cancelled`)).map((row) => row.id), [booked.id]);
+  const order = data(await request('GET', orderPath, { cookie: superSession }));
+  assert.equal(order.companyName, 'Example 1234567890');
+  assert.equal(order.stationName, lsk.name);
+  assert.equal(order.bookerName, orgAdmin.name);
+  assert.equal(order.driverName, booked.driverName);
+  assert.equal(order.vehicleRef, booked.vehicleRef);
+  assert.ok(order.cancelledAt);
+  assert.equal(order.collection, null);
+  assert.equal(order.otp, undefined);
+  for (const session of [adminSession, orgSession, managerSession]) {
+    await request('GET', '/admin/orders', { cookie: session, expected: 403 });
+    await request('GET', orderPath, { cookie: session, expected: 403 });
+  }
+  await request('GET', `/admin/orders/${randomUUID()}`, { cookie: superSession, expected: 404 });
   assert.equal((await preview()).credit.reservedMl, 0);
   assert.deepEqual(data(await request('GET', `/station/queue?stationId=${lsk.id}`, { cookie: managerSession })), []);
 
@@ -641,6 +662,13 @@ test('foundation flows against PostgreSQL', async (t) => {
        assert.deepEqual(stored, { opening_meter_ml: null, closing_meter_ml: null, evidence_version: 2 });
        assert.ok(result.certificateNo && result.invoiceNo);
        assert.equal(await ticketStatus(), 'collected');
+       const collectedOrder = data(await request('GET', `/admin/orders/${currentTicket.id}`, { cookie: superSession }));
+       assert.equal(collectedOrder.status, 'collected');
+       assert.equal(collectedOrder.collection.confirmedBy, manager.name);
+       assert.equal(collectedOrder.collection.actualMl, 10000);
+       assert.equal(collectedOrder.collection.certificateNo, result.certificateNo);
+       assert.equal(collectedOrder.collection.statementNo, result.invoiceNo);
+       await request('GET', `/tickets/${currentTicket.id}/collection/documents/invoice`, { cookie: superSession });
        assert.equal(responseCode(await redeem({ code: generation5 }, 409)), 'TICKET_NOT_OPEN');
       const after = data(await request('GET', '/credit/me', { cookie: orgSession }));
       assert.equal(after.reservedMl, before.reservedMl - 10000);
