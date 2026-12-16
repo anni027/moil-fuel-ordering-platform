@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Chip, Empty } from '../ui.jsx';
+import { Chip, Empty, dt } from '../ui.jsx';
 import { fuel, litres, money } from './booking-values.js';
 import { LabeledField, Message } from './controls.jsx';
 import { Form, WriteState } from './workspace-controls.jsx';
@@ -54,12 +54,12 @@ function SignaturePad({ value, onChange, disabled }) {
   };
 
   return <div>
-    <p className="f">Driver signature</p>
+    <p className="f">Station manager signature</p>
     <p className="f-hint staging-time-note" id={hintId}>
-      Sign with a finger or stylus, resting your palm on the tablet if you like. Keyboard: use arrows to move and Space to start or end a stroke.
+      Station manager: sign with a finger or stylus, resting your palm on the tablet if you like. Keyboard: use arrows to move and Space to start or end a stroke.
     </p>
     <svg className="staging-signature" viewBox="0 0 1000 1000" preserveAspectRatio="none" tabIndex={disabled ? -1 : 0}
-      role="group" aria-label="Driver signature pad" aria-describedby={hintId} aria-disabled={disabled} onKeyDown={keyboard}
+      role="group" aria-label="Station manager signature pad" aria-describedby={hintId} aria-disabled={disabled} onKeyDown={keyboard}
       onBlur={() => { if (pointer.current == null && drawing) end(); setCursor(null); }}
       onPointerDown={(e) => {
         if (disabled || e.button !== 0) return;
@@ -195,13 +195,26 @@ export default function StationEvidence({ day, verified, onSessionExpired, onRec
   return <>
     <div className="row wrap gap-s mb">
       <Chip tone="ok">Code verified in this session</Chip>
-      {verified.volumeMl != null && <span className="muted">Booked: {litres(verified.volumeMl)}</span>}
     </div>
+    <h3 className="mb-s">Booking details</h3>
+    <dl className="staging-totals mb">
+      <div className="stat-row"><dt>Ticket</dt><dd className="mono">{verified.ticketNo}</dd></div>
+      <div className="stat-row"><dt>Company</dt><dd>{verified.orgName}</dd></div>
+      <div className="stat-row"><dt>Vehicle</dt><dd>{verified.vehicleRef}</dd></div>
+      <div className="stat-row"><dt>Driver</dt><dd>{verified.driverName}</dd></div>
+      <div className="stat-row"><dt>Fuel</dt><dd>{fuel(verified.product)}</dd></div>
+      <div className="stat-row"><dt>Booked volume</dt><dd>{litres(verified.volumeMl)}</dd></div>
+      <div className="stat-row"><dt>Collection window (Zambia time)</dt><dd>{dt(verified.windowStart)} – {dt(verified.windowEnd)}</dd></div>
+      <div className="stat-row"><dt>Booked amount</dt><dd>{money(verified.grossCents)}</dd></div>
+    </dl>
     <p className="muted">Record the collection evidence within 30 minutes of verifying the code. Photograph the meter display.</p>
     <WriteState write={write} />
     {expired && !write.pending && <Message>The verification window ended. Start over with a replacement code from the booking organisation.</Message>}
     {!tanks.length ? <Empty>No matching tank is configured for this station.</Empty> : <>
       <Form onSubmit={submit} label="Collection evidence" disabled={locked}>
+        <label className="staging-check"><input type="checkbox" name="detailsVerified" required />
+          <span>I have verified the company, vehicle, driver, fuel and volume above against the driver and vehicle at the station.</span>
+        </label>
         <div className="grid g2">
           <LabeledField label="Tank">
             <select name="tankId" defaultValue={tanks.length === 1 ? tanks[0].id : ''} required>
@@ -226,7 +239,7 @@ export default function StationEvidence({ day, verified, onSessionExpired, onRec
         {variance && <Message>Actual volume must match the booking exactly.</Message>}
         <SignaturePad value={signature} onChange={setSignature} disabled={locked} />
         <label className="staging-check"><input type="checkbox" name="declaration" required />
-          <span>I confirm these meter readings are correct and the driver has signed for this collection.</span>
+          <span>I confirm these meter readings are correct, the booking details are verified, and I have signed as the station manager for this collection.</span>
         </label>
         {!write.pending && <div><button className="btn" disabled={preparing || expired || variance}>Submit accounting confirmation</button></div>}
       </Form>

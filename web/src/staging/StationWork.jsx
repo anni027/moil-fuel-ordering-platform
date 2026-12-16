@@ -2,12 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Card, Chip, Table, dt } from '../ui.jsx';
 import { post } from './api.js';
 import { WORKSPACE_REFRESH_MS } from './auto-refresh.js';
-import { fuel, litres, syntheticRefPattern } from './booking-values.js';
+import { fuel, litres } from './booking-values.js';
 import { LabeledField, Message } from './controls.jsx';
 import StationEvidence, { CollectionResult } from './StationEvidence.jsx';
 import { DirectoryCard, Form, WriteState, usePagedData } from './workspace-controls.jsx';
 import { useWrite } from './workspace-data.js';
-import { gatePayload } from './station-values.js';
 
 const statusLabels = { booked: 'Booked', checked_in: 'Checked in', otp_verified: 'Code verified', collected: 'Collected' };
 const queueColumns = [
@@ -35,17 +34,15 @@ export default function StationWork({ day, enabled, allowNew, onSessionExpired, 
     setFresh(added);
   }, [queue.result]);
   const [selected, setSelected] = useState(null);
-  const [checked, setChecked] = useState(null);
   const [verified, setVerified] = useState(null);
   const [confirmation, setConfirmation] = useState(null);
   const [version, setVersion] = useState(0);
   const [locked, setLocked] = useState(false);
   const heading = useRef(null);
   useEffect(() => {
-    onLock?.(locked || Boolean((checked || verified) && !confirmation));
-  }, [locked, checked, verified, confirmation, onLock]);
+    onLock?.(locked || Boolean(verified && !confirmation));
+  }, [locked, verified, confirmation, onLock]);
   const invalidate = () => {
-    setChecked(null);
     setVerified(null);
     setConfirmation(null);
     setSelected(null);
@@ -70,16 +67,16 @@ export default function StationWork({ day, enabled, allowNew, onSessionExpired, 
       {(rows) => <Table rows={rows} cols={[...queueColumns, ...(enabled ? [{
         h: 'Action',
         f: (t) => !['booked', 'checked_in', 'otp_verified'].includes(t.status) ? '—' :
-          <button type="button" className="btn ghost sm" aria-label={`Check in ${t.ticketNo}`} disabled={!allowNew || locked || Boolean((checked || verified) && !confirmation)}
+          <button type="button" className="btn ghost sm" aria-label={`Use ticket ${t.ticketNo}`} disabled={!allowNew || locked || Boolean(verified && !confirmation)}
             onClick={() => select(t)}>Use ticket</button>,
       }] : [])]} />}
     </DirectoryCard>
     {enabled && <Card>
       <h2 ref={heading} tabIndex={-1} className="mb">Verify and record a collection</h2>
       <p className="muted staging-steps" aria-label="Collection steps">
-        <span aria-current={!checked && !confirmation ? 'step' : undefined}>1. Gate check</span>
-        <span aria-current={checked && !verified && !confirmation ? 'step' : undefined}>2. Verify code</span>
-        <span aria-current={verified || confirmation ? 'step' : undefined}>3. Record evidence</span>
+        <span aria-current={!verified && !confirmation ? 'step' : undefined}>1. Enter code</span>
+        <span aria-current={verified && !confirmation ? 'step' : undefined}>2. Verify details and sign</span>
+        <span aria-current={confirmation ? 'step' : undefined}>3. Confirmation</span>
       </p>
       {confirmation ? <>
         <CollectionResult confirmation={confirmation} />
@@ -91,59 +88,11 @@ export default function StationWork({ day, enabled, allowNew, onSessionExpired, 
           queue.reload();
           onRecorded?.();
         }} />
-      </> : checked ? <>
-        <OtpForm ticket={checked} stationId={day.stationId} onSessionExpired={onSessionExpired} onBusy={setLocked}
-          onVerified={(expiresAt) => { setVerified({ ...checked, expiresAt }); queue.reload(); }} />
-      </> : <GateForm key={version} stationId={day.stationId} selected={selected} onSessionExpired={onSessionExpired} onBusy={setLocked} disabled={!allowNew}
-        onChecked={(ticket) => { setChecked(ticket); queue.reload(); }} />}
-      {checked && !verified && !confirmation &&
-        <button type="button" className="btn ghost mt" onClick={invalidate} disabled={locked}>Start over</button>}
+      </> : <OtpForm key={version} ticket={selected} stationId={day.stationId} onSessionExpired={onSessionExpired} onBusy={setLocked}
+        onVerified={(details, expiresAt) => { setVerified({ ...details, expiresAt }); queue.reload(); }} />}
+      {!verified && !confirmation && selected &&
+        <button type="button" className="btn ghost mt" onClick={invalidate} disabled={locked}>Clear selected ticket</button>}
     </Card>}
-  </>;
-}
-
-const identityFields = [
-  ['vehicleRef', 'Vehicle registration', 24],
-  ['driverName', 'Driver name', 120],
-  ['companyName', 'Company legal name', 160],
-];
-const syntheticInput = { pattern: syntheticRefPattern, maxLength: 36, autoCapitalize: 'characters', spellCheck: false, required: true };
-
-function GateForm({ stationId, selected, onChecked, onSessionExpired, onBusy, disabled }) {
-  const write = useWrite(onSessionExpired);
-  const submit = (fields) => write.submit(async () => {
-    onBusy(true);
-    try {
-      const payload = gatePayload(stationId, fields);
-      const { data } = await post('/station/gate-check', payload);
-      if (data.status !== 'checked_in' || !data.ticketId) throw new Error('The API did not confirm the gate check. Try again.');
-      const matched = selected?.id === data.ticketId ? selected : null;
-      onChecked({ ticketId: data.ticketId, ticketRef: payload.ticketRef, product: matched?.product, volumeMl: matched?.volumeMl });
-    } finally {
-      onBusy(false);
-    }
-  });
-
-  return <>
-    <p className="muted">Enter the details that were used when the ticket was booked. Use invented ID and licence references only.</p>
-    <WriteState write={write} />
-    <Form onSubmit={submit} label="Gate check" disabled={write.busy || disabled}>
-      <div className="grid g2">
-        <LabeledField label="Ticket reference">
-          <input name="ticketRef" defaultValue={selected?.ticketNo ?? ''} minLength={6} maxLength={42} autoComplete="off" required />
-        </LabeledField>
-        {identityFields.map(([name, label, maxLength]) => <LabeledField key={name} label={label}>
-          <input name={name} minLength={2} maxLength={maxLength} autoComplete="off" required />
-        </LabeledField>)}
-        <LabeledField label="Driver number" hint="Example: SYN-ID-123. Do not enter an actual ID number.">
-          <input name="driverIdRef" {...syntheticInput} autoComplete="off" />
-        </LabeledField>
-        <LabeledField label="Driver licence" hint="Example: SYN-LIC-123. Do not enter an actual licence number.">
-          <input name="driverLicenceRef" {...syntheticInput} autoComplete="off" />
-        </LabeledField>
-      </div>
-      <div><button className="btn">{write.busy ? 'Checking ticket…' : 'Check in ticket'}</button></div>
-    </Form>
   </>;
 }
 
@@ -152,18 +101,21 @@ function OtpForm({ ticket, stationId, onSessionExpired, onVerified, onBusy }) {
   const submit = (fields) => write.submit(async () => {
     onBusy(true);
     try {
-      const startedAt = Date.now();
-      const { data } = await post('/station/otp/verify', { stationId, ticketId: ticket.ticketId, code: fields.get('code') });
-      if (data.status !== 'otp_verified' || data.ticketId !== ticket.ticketId) throw new Error('The API did not confirm code verification.');
-      onVerified(startedAt + 30 * 60_000);
+      const { data } = await post('/station/otp/redeem', {
+        stationId, ...(ticket ? { ticketId: ticket.id } : {}), code: fields.get('code'),
+      });
+      if (data.status !== 'otp_verified' || !data.details) throw new Error('The API did not confirm code verification.');
+      onVerified(data.details, data.expiresAt);
     } finally {
       onBusy(false);
     }
   });
   return <>
-    <Message tone="ok">Gate check recorded for <strong>{ticket.ticketRef}</strong>.</Message>
+    {ticket
+      ? <Message tone="ok">Ticket <strong>{ticket.ticketNo}</strong> selected. Enter the driver&apos;s one-time code to open its details.</Message>
+      : <p className="muted">Enter the six-digit one-time code from the driver&apos;s booking. You will see the booking details next, verify them and sign for the collection.</p>}
     <WriteState write={write} />
-    <Form onSubmit={submit} label="Verify collection code" disabled={write.busy}>
+    <Form onSubmit={submit} label="Enter collection code" disabled={write.busy}>
       <div className="staging-short"><LabeledField label="One-time collection code">
         <input name="code" className="mono staging-code" type="text" inputMode="numeric" pattern="[0-9]{6}"
           maxLength={6} autoComplete="one-time-code" autoFocus required />

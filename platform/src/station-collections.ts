@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
-import { audit } from './access.js';
-import { asUser } from './auth.js';
+import { audit, type AuditContext } from './access.js';
+import { asUser, throttle } from './auth.js';
 import { assertNotBlacklisted } from './blacklist.js';
 import { lockOrg } from './bookings.js';
 import { canonicalName, canonicalVehicle, collectionWindowOpen, macCode, macIdentity,
@@ -13,10 +13,15 @@ import { lockStationDay } from './station-days.js';
 type Site = { db: Pool; authKey: Buffer };
 type GateInput = CollectionIdentity & { stationId: string; ticketRef: string };
 type VerifyInput = { stationId: string; ticketId: string; code: string };
+type RedeemInput = { stationId: string; ticketId?: string; code: string };
 type Ticket = { id: string; orgId: string; stationId: string };
 type Current = { now: Date; windowStart: Date; windowEnd: Date; expiresAt: Date; businessDate: string;
   dayId: string | null; allTanksOpened: boolean; productTankAvailable: boolean; checkedIn: boolean;
   cancelled: boolean; collected: boolean; closed: boolean };
+type TicketDetail = { ticketId: string; ticketNo: string; stationId: string; stationCode: string;
+  stationName: string; orgId: string; orgName: string; product: string; volumeMl: number; grossCents: number;
+  windowStart: Date; windowEnd: Date; expiresAt: Date; vehicleRef: string; driverName: string };
+type TicketDetailRow = Omit<TicketDetail, 'volumeMl' | 'grossCents'> & { volumeMl: string; grossCents: string };
 
 const uuidPattern = new RegExp(uuid.pattern);
 const numberPattern = /^TKT-[A-Z0-9-]{2,12}-[0-9]{4}-([0-9]{6,19})$/;
@@ -94,6 +99,35 @@ export function requireCollectable(current: Current) {
 function verificationStatus(ticketId: string, status: 'checked_in' | 'otp_verified') {
   // A status marker only; never an authorization, receipt or confirmation token.
   return { data: { ticketId, status, dispensingAuthorized: false as const } };
+}
+
+async function ticketDetail(db: PoolClient, ticketId: string) {
+  const { rows: [row] } = await db.query<TicketDetailRow>(`SELECT
+    t.id AS "ticketId",
+    'TKT-' || r.station_code || '-' || to_char(t.local_date, 'YYYY') || '-' ||
+      lpad(t.number::text, greatest(6,length(t.number::text)), '0') AS "ticketNo",
+    t.station_id AS "stationId", r.station_code AS "stationCode", r.station_name AS "stationName",
+    t.org_id AS "orgId", o.legal_name AS "orgName", t.product, t.volume_ml::text AS "volumeMl",
+    t.gross_cents::text AS "grossCents", t.window_start AS "windowStart", t.window_end AS "windowEnd",
+    t.expires_at AS "expiresAt", t.vehicle_ref AS "vehicleRef", t.driver_name AS "driverName"
+    FROM moil.booking_tickets t
+    JOIN moil.booking_rates r ON r.id = t.rate_id
+    JOIN moil.organisations o ON o.id = t.org_id
+    WHERE t.id = $1`, [ticketId]);
+  if (!row) return null;
+  return { ...row, volumeMl: Number(row.volumeMl), grossCents: Number(row.grossCents) };
+}
+
+async function recordGateCheck(db: PoolClient, ticket: Ticket, current: Current, dayId: string,
+    actorId: string, ctx: AuditContext) {
+  if (current.checkedIn) return;
+  const { rowCount } = await db.query(`INSERT INTO moil.booking_gate_checks
+    (ticket_id,station_id,station_day_id,business_date,checked_by)
+    VALUES ($1,$2,$3,$4,$5) ON CONFLICT (ticket_id,station_day_id) DO NOTHING`,
+  [ticket.id, ticket.stationId, dayId, current.businessDate, actorId]);
+  if (rowCount) {
+    await audit(db, ctx, 'station.gate_checked', ticket.id, { stationId: ticket.stationId, dayId });
+  }
 }
 
 export function registerStationCollections(api: FastifyInstance, site: Site) {
@@ -185,6 +219,115 @@ export function registerStationCollections(api: FastifyInstance, site: Site) {
         VALUES ($1,$2,$3,$4)`, [ticket.id, generation, dayId, actor.id]);
       await audit(db, context(req, actor), 'station.otp_verified', ticket.id, detail);
       return verificationStatus(ticket.id, 'otp_verified');
+    });
+    if (result instanceof Problem) throw result;
+    return result;
+  });
+
+  // The tablet flow starts with the driver's one-time code, not a manual
+  // identity form. A successful code proves the booking, then the station
+  // manager verifies the returned vehicle/driver/company details and signs.
+  api.post<{ Body: RedeemInput }>('/station/otp/redeem', {
+    schema: { body: objectSchema({ stationId: uuid, ticketId: uuid,
+      code: { ...text(6, 6), pattern: '^[0-9]{6}$' } }, ['stationId', 'code']) },
+  }, async (req) => {
+    const result = await asUser(site, req, async (db, actor) => {
+      if (actor.role !== 'station_manager') throw denied();
+      const { stationId, code } = req.body;
+      // Scanning every active ticket for a matching code must not become a
+      // cheap brute-force oracle. The per-ticket budget below still applies
+      // when a ticket is selected explicitly.
+      await throttle(site, 'station-otp-redeem', actor.id, 20, 60);
+
+      let ticket: Ticket | null = null;
+      let current: Current | null = null;
+      let dayId: string | null = null;
+      let generation: number | null = null;
+
+      if (req.body.ticketId) {
+        ticket = await scopedCollectionTicket(db, stationId, req.body.ticketId);
+        current = ticket && await currentCollectionAfterLock(db, ticket);
+        if (!ticket || !current) throw invalidCode();
+        dayId = requireCollectable(current);
+        await requireUnheldOrganisation(db, ticket.orgId, 'collection');
+        const { rows: [active] } = await db.query<{ generation: number }>(
+          'SELECT generation FROM moil.collection_latest_code($1,NULL,NULL)', [ticket.id]);
+        if (!active) throw invalidCode();
+        generation = active.generation;
+        const { rows: [budget] } = await db.query<{ failures: number; locked_until: Date | null }>(
+          'SELECT failures, locked_until FROM moil.booking_otp_limits WHERE ticket_id = $1', [ticket.id]);
+        if (budget?.locked_until && budget.locked_until > current.now) {
+          throw locked(Math.max(1, Math.ceil((budget.locked_until.getTime() - current.now.getTime()) / 1000)));
+        }
+        const { rowCount: used } = await db.query(
+          'SELECT generation FROM moil.booking_otp_verifications WHERE ticket_id = $1 AND generation = $2',
+          [ticket.id, generation]);
+        if (used) throw new Problem(409, 'OTP_ALREADY_USED', 'This code generation has already been verified.');
+        const candidate = macCode(site.authKey, ticket.id, generation, code);
+        const { rows: [comparison] } = await db.query<{ matches: boolean }>(
+          'SELECT matches FROM moil.collection_latest_code($1,$2,$3)', [ticket.id, generation, candidate]);
+        if (!comparison?.matches) {
+          const failures = budget && !budget.locked_until ? budget.failures + 1 : 1;
+          await db.query(`INSERT INTO moil.booking_otp_limits (ticket_id,failures,locked_until)
+            VALUES ($1,$2,CASE WHEN $2 = 5 THEN statement_timestamp() + interval '15 minutes' END)
+            ON CONFLICT (ticket_id) DO UPDATE SET failures = EXCLUDED.failures, locked_until = EXCLUDED.locked_until`,
+          [ticket.id, failures]);
+          await audit(db, context(req, actor), failures === 5 ? 'station.otp_locked' : 'station.otp_rejected',
+            ticket.id, { stationId: ticket.stationId, dayId, generation, failures });
+          return failures === 5 ? locked(15 * 60) : invalidCode();
+        }
+      } else {
+        const { rows: candidates } = await db.query<{ id: string; generation: number }>(`
+          SELECT t.id, l.generation
+          FROM moil.booking_tickets t
+          CROSS JOIN LATERAL (SELECT generation FROM moil.collection_latest_code(t.id,NULL,NULL)) l
+          WHERE t.station_id = $1 AND t.expires_at > statement_timestamp()
+            AND NOT EXISTS (SELECT 1 FROM moil.booking_cancellations c WHERE c.ticket_id = t.id)
+            AND NOT EXISTS (SELECT 1 FROM moil.fuel_collections f WHERE f.ticket_id = t.id)
+            AND EXISTS (SELECT 1 FROM moil.station_assignments a
+              WHERE a.station_id = t.station_id AND a.user_id = moil.actor_id())
+          ORDER BY t.id LIMIT 200`, [stationId]);
+        for (const candidateTicket of candidates) {
+          const candidate = macCode(site.authKey, candidateTicket.id, candidateTicket.generation, code);
+          const { rows: [comparison] } = await db.query<{ matches: boolean }>(
+            'SELECT matches FROM moil.collection_latest_code($1,$2,$3)',
+            [candidateTicket.id, candidateTicket.generation, candidate]);
+          if (!comparison?.matches) continue;
+          const { rows: [found] } = await db.query<Ticket>(`SELECT id, org_id AS "orgId",
+            station_id AS "stationId" FROM moil.booking_tickets WHERE id = $1`, [candidateTicket.id]);
+          if (!found) continue;
+          ticket = found;
+          current = await currentCollectionAfterLock(db, ticket);
+          if (!current) throw notFound();
+          dayId = requireCollectable(current);
+          await requireUnheldOrganisation(db, ticket.orgId, 'collection');
+          const { rows: [budget] } = await db.query<{ locked_until: Date | null }>(
+            'SELECT locked_until FROM moil.booking_otp_limits WHERE ticket_id = $1', [ticket.id]);
+          if (budget?.locked_until && budget.locked_until > current.now) {
+            throw locked(Math.max(1, Math.ceil((budget.locked_until.getTime() - current.now.getTime()) / 1000)));
+          }
+          const { rowCount: used } = await db.query(
+            'SELECT generation FROM moil.booking_otp_verifications WHERE ticket_id = $1 AND generation = $2',
+            [ticket.id, candidateTicket.generation]);
+          if (used) throw new Problem(409, 'OTP_ALREADY_USED', 'This code generation has already been verified.');
+          generation = candidateTicket.generation;
+          break;
+        }
+        if (!ticket || !current || !dayId || generation === null) throw invalidCode();
+      }
+
+      if (!ticket || !current || !dayId || generation === null) throw invalidCode();
+      // The OTP replaces the old identity form. Record the check-in now so the
+      // existing evidence/posting constraints still have a station-day anchor.
+      await recordGateCheck(db, ticket, current, dayId, actor.id, context(req, actor));
+      await db.query(`INSERT INTO moil.booking_otp_verifications
+        (ticket_id,generation,station_day_id,verified_by) VALUES ($1,$2,$3,$4)`,
+      [ticket.id, generation, dayId, actor.id]);
+      await audit(db, context(req, actor), 'station.otp_verified', ticket.id,
+        { stationId: ticket.stationId, dayId, generation });
+      const details = await ticketDetail(db, ticket.id);
+      return { data: { ticketId: ticket.id, status: 'otp_verified', dispensingAuthorized: false as const,
+        expiresAt: new Date(current.now.getTime() + 30 * 60_000), details } };
     });
     if (result instanceof Problem) throw result;
     return result;
