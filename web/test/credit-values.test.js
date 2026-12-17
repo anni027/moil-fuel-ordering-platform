@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { litresToMoneyText, moneyToLitresText, toMillilitres } from '../src/staging/credit-values.js';
+import { latestReferenceRate, litresToMoneyText, moneyToLitresText, referencePriceCents,
+  toMillilitres } from '../src/staging/credit-values.js';
+
+test('the latest priced diesel or petrol rate is the shared conversion reference', () => {
+  const older = { product: 'DIESEL', unitPriceCents: 150, publishedAt: '2026-01-01T00:00:00Z' };
+  const newer = { product: 'PETROL', unitPriceCents: 175, publishedAt: '2026-02-01T00:00:00Z' };
+  assert.equal(latestReferenceRate([]), null);
+  assert.equal(latestReferenceRate([older, newer]).unitPriceCents, 175);
+  assert.equal(latestReferenceRate([older, { ...newer, unitPriceCents: 0 }]).unitPriceCents, 150);
+  assert.equal(latestReferenceRate([{ ...older, product: 'KEROSENE' }]), null);
+  assert.equal(referencePriceCents([older, newer]), 175);
+  assert.equal(referencePriceCents(undefined), null);
+});
 
 test('credit volume input converts litres to exact millilitres', () => {
   assert.equal(toMillilitres('0'), 0);

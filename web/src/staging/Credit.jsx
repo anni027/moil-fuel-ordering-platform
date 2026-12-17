@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Card, Chip, Kpi, Table, dt } from '../ui.jsx';
 import { post } from './api.js';
 import { money } from './booking-values.js';
-import { litresToMoneyText, moneyToLitresText, toMillilitres } from './credit-values.js';
+import { latestReferenceRate, litresToMoneyText, moneyToLitresText, toMillilitres } from './credit-values.js';
 import { LabeledField, Message } from './controls.jsx';
 import { toCents } from './report-values.js';
 import { DataState, DirectorySelect, Form, WriteState } from './workspace-controls.jsx';
@@ -21,27 +21,8 @@ export default function Credit({ onSessionExpired }) {
   const write = useWrite(onSessionExpired);
   const approve = useWrite(onSessionExpired);
 
-  const publishedRates = Array.isArray(rates.result?.data) ? rates.result.data : [];
-  const validPriceCents = (rate) => {
-    const price = Number(rate?.unitPriceCents);
-    return Number.isInteger(price) && price > 0 ? price : null;
-  };
-  const latestRateFor = (product) => {
-    let best = null;
-    let bestTime = -Infinity;
-    for (const rate of publishedRates) {
-      if (rate.product !== product || validPriceCents(rate) === null) continue;
-      const time = Date.parse(rate.publishedAt ?? '');
-      const comparable = Number.isNaN(time) ? -Infinity : time;
-      if (!best || comparable > bestTime) {
-        best = rate;
-        bestTime = comparable;
-      }
-    }
-    return best;
-  };
-  const referenceRate = latestRateFor('DIESEL') ?? latestRateFor('PETROL');
-  const referencePriceCents = referenceRate ? validPriceCents(referenceRate) : null;
+  const referenceRate = latestReferenceRate(rates.result?.data);
+  const referencePriceCents = referenceRate ? Number(referenceRate.unitPriceCents) : null;
 
   const handleMoneyChange = (e) => {
     const value = e.target.value;
@@ -66,6 +47,20 @@ export default function Credit({ onSessionExpired }) {
     const converted = litresToMoneyText(value, referencePriceCents);
     if (converted !== null) setMoneyText(converted);
   };
+
+  // A rate can arrive after the manager has already typed one side.
+  useEffect(() => {
+    if (referencePriceCents === null) return;
+    if (moneyText.trim() && !volumeText.trim()) {
+      const converted = moneyToLitresText(moneyText, referencePriceCents);
+      if (converted !== null) setVolumeText(converted);
+    } else if (volumeText.trim() && !moneyText.trim()) {
+      const converted = litresToMoneyText(volumeText, referencePriceCents);
+      if (converted !== null) setMoneyText(converted);
+    }
+    // Only when the reference price becomes available or changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [referencePriceCents]);
 
   const request = (fields) => write.submit(async () => {
     const moneyCents = toCents(fields.get('money'));

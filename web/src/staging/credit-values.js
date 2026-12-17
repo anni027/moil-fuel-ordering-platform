@@ -18,6 +18,27 @@ const positiveIntegerPrice = (value) => {
   return null;
 };
 
+// One shared reference price for every USD/litre pair in the portal: the
+// latest published diesel or petrol rate with a usable price.
+export function latestReferenceRate(rates) {
+  let best = null;
+  let bestTime = -Infinity;
+  for (const rate of Array.isArray(rates) ? rates : []) {
+    if (!['DIESEL', 'PETROL'].includes(rate?.product) || positiveIntegerPrice(rate?.unitPriceCents) === null) continue;
+    const time = Date.parse(rate.publishedAt ?? '');
+    const comparable = Number.isNaN(time) ? -Infinity : time;
+    if (!best || comparable > bestTime) {
+      best = rate;
+      bestTime = comparable;
+    }
+  }
+  return best;
+}
+
+export function referencePriceCents(rates) {
+  return positiveIntegerPrice(latestReferenceRate(rates)?.unitPriceCents);
+}
+
 export function litresToMoneyText(litresText, unitPriceCents) {
   const volumeMl = toMillilitres(litresText);
   const price = positiveIntegerPrice(unitPriceCents);
