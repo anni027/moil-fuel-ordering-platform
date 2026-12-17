@@ -6,7 +6,8 @@ import { asUser } from './auth.js';
 import { idempotencyKey } from './bookings.js';
 import { priceBooking, type Product, type VatMode } from './booking-money.js';
 import { collectionDocument, type CollectionDocumentDetails } from './collection-documents.js';
-import { collectionBodyLimit, evidenceFields, readEvidence, sealCollectionEvidence, sha256, type EvidenceInput } from './collection-evidence.js';
+import { collectionBodyLimit, evidenceFields, openCollectionEvidence, readEvidence, sealCollectionEvidence, sha256,
+  type EvidenceInput } from './collection-evidence.js';
 import { context, denied, missing, objectSchema, Problem, uuid } from './http.js';
 import { requireUnheldOrganisation } from './organisation-holds.js';
 import { currentCollectionAfterLock, requireCollectable, scopedCollectionTicket } from './station-collections.js';
@@ -210,4 +211,24 @@ export function registerCollectionPosting(api: FastifyInstance, site: Site & { o
         return reply.type('application/pdf').header('Content-Disposition', `attachment; filename="${document.number}.pdf"`).send(document.pdf);
       });
   }
+
+  // The sealed evidence has no public URL. A Super Admin reviews it from the
+  // order workspace, and every read is scoped to one collection.
+  api.get<{ Params: Id }>('/admin/orders/:id/evidence', { schema: { params: idSchema } },
+    async (req) => asUser(site, req, async (db, actor) => {
+      if (actor.role !== 'super_admin') throw denied();
+      const { rows: [row] } = await db.query<{ id: string; postedAt: Date;
+          photoSha256: string; driverPhotoSha256: string | null; signatureSha256: string;
+          sealed: Buffer | null }>(`SELECT f.id, f.posted_at AS "postedAt", f.photo_sha256 AS "photoSha256",
+            f.driver_photo_sha256 AS "driverPhotoSha256", f.signature_sha256 AS "signatureSha256",
+            moil.collection_evidence_bytes(f.id) AS sealed
+          FROM moil.fuel_collections f WHERE f.ticket_id = $1`, [req.params.id]);
+      if (!row) throw missing();
+      if (!row.sealed) throw denied();
+      const opened = openCollectionEvidence(site.authKey, row.id, Buffer.from(row.sealed));
+      return { data: { collectionId: row.id, postedAt: row.postedAt, photoSha256: row.photoSha256,
+        driverPhotoSha256: row.driverPhotoSha256, signatureSha256: row.signatureSha256,
+        meterPhotoBase64: opened.meterPhotoBase64, driverPhotoBase64: opened.driverPhotoBase64,
+        signature: opened.signature } };
+    }));
 }

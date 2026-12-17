@@ -1,4 +1,4 @@
-import { createCipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { maxPhotoBase64, readCollectionPhoto } from './collection-jpeg.js';
 import { Problem, text } from './http.js';
 
@@ -94,4 +94,42 @@ export function sealCollectionEvidence(authKey: Buffer, collectionId: string, ev
     cipher.update(driverLength), cipher.update(evidence.driverPhoto.bytes),
     cipher.update(evidence.signatureJson), cipher.final()];
   return Buffer.concat([Buffer.from([2]), nonce, cipher.getAuthTag(), ...chunks]);
+}
+
+export type OpenedCollectionEvidence = {
+  version: 1 | 2;
+  meterPhotoBase64: string;
+  driverPhotoBase64: string | null;
+  signature: number[][][];
+};
+
+/** Opens a sealed evidence row. Callers must already have authorised the read. */
+export function openCollectionEvidence(authKey: Buffer, collectionId: string,
+    sealed: Buffer): OpenedCollectionEvidence {
+  if (sealed.length < 30 || (sealed[0] !== 1 && sealed[0] !== 2)) {
+    throw new Error('Sealed collection evidence is not a supported payload.');
+  }
+  const version = sealed[0] as 1 | 2;
+  const key = createHmac('sha256', authKey).update('collection-evidence-key/v1').digest();
+  const decipher = createDecipheriv('aes-256-gcm', key, sealed.subarray(1, 13));
+  decipher.setAAD(Buffer.from(`collection-evidence/v1:${collectionId}`));
+  decipher.setAuthTag(sealed.subarray(13, 29));
+  const plain = Buffer.concat([decipher.update(sealed.subarray(29)), decipher.final()]);
+  let offset = 0;
+  const part = () => {
+    if (offset + 4 > plain.length) throw new Error('Sealed collection evidence is truncated.');
+    const length = plain.readUInt32BE(offset);
+    offset += 4;
+    if (!length || offset + length > plain.length) throw new Error('Sealed collection evidence is truncated.');
+    const bytes = plain.subarray(offset, offset + length);
+    offset += length;
+    return bytes;
+  };
+  const meter = part();
+  const driver = version === 2 ? part() : null;
+  if (offset >= plain.length) throw new Error('Sealed collection evidence has no signature.');
+  const signature: unknown = JSON.parse(plain.subarray(offset).toString());
+  if (!readSignature(signature)) throw new Error('Sealed collection evidence has an invalid signature.');
+  return { version, meterPhotoBase64: meter.toString('base64'),
+    driverPhotoBase64: driver?.toString('base64') ?? null, signature: signature as number[][][] };
 }

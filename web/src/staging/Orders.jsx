@@ -91,6 +91,7 @@ function OrderDetail({ selected, onBack, onSessionExpired }) {
   useEffect(() => { heading.current?.focus(); }, []);
   const order = state.result?.data;
   const collection = order?.collection;
+  const evidence = useData(collection ? `${byId('/admin/orders', selected.id)}/evidence` : null, onSessionExpired);
   const documents = `/api/v1${byId('/tickets', selected.id)}`;
   return <Card>
     <button type="button" className="btn ghost sm mb" onClick={onBack}>Back to orders</button>
@@ -133,6 +134,41 @@ function OrderDetail({ selected, onBack, onSessionExpired }) {
           <a className="btn ghost" href={`${documents}/collection/documents/invoice`}>Download statement</a>
         </>}
       </div>
+      {collection && <section className="mt">
+        <h2 className="mb-s">Collection evidence</h2>
+        <DataState state={evidence} label="collection evidence" />
+        {evidence.result?.data && <CollectionEvidence evidence={evidence.result.data} />}
+      </section>}
     </>}
   </Card>;
+}
+
+function SignatureLines({ strokes }) {
+  return strokes.map((stroke, i) => <polyline key={i} points={stroke.map((point) => point.join(',')).join(' ')}
+    fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+    vectorEffect="non-scaling-stroke" />);
+}
+
+function CollectionEvidence({ evidence }) {
+  return <>
+    <div className="grid g2 staging-evidence-preview mb">
+      <figure>
+        <figcaption className="f">Meter photo</figcaption>
+        <img src={`data:image/jpeg;base64,${evidence.meterPhotoBase64}`} alt="Meter photo captured at collection" />
+      </figure>
+      {evidence.driverPhotoBase64
+        ? <figure>
+          <figcaption className="f">Driver photo</figcaption>
+          <img src={`data:image/jpeg;base64,${evidence.driverPhotoBase64}`} alt="Driver photo captured at collection" />
+        </figure>
+        : <p className="muted">No driver photo was stored for this collection.</p>}
+    </div>
+    <figure className="staging-evidence-preview mb">
+      <figcaption className="f">Driver signature</figcaption>
+      <svg className="staging-signature" viewBox="0 0 1000 1000" preserveAspectRatio="none"
+        role="img" aria-label="Driver signature captured at collection">
+        <SignatureLines strokes={evidence.signature} />
+      </svg>
+    </figure>
+  </>;
 }

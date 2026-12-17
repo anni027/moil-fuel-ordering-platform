@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { createDecipheriv, createHmac } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHmac } from 'node:crypto';
 import test from 'node:test';
 import { maxPhotoBytes, readCollectionPhoto } from '../dist/collection-jpeg.js';
-import { readEvidence, readSignature, sealCollectionEvidence, sha256 } from '../dist/collection-evidence.js';
+import { openCollectionEvidence, readEvidence, readSignature, sealCollectionEvidence, sha256 } from '../dist/collection-evidence.js';
 
 // Synthetic grayscale gradient, encoded by Pillow/libjpeg from a 17×11 pixel grid.
 const image = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAALABEBAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/AOT8PeGPufu/0r1TRfD8NrbtcXDRwwRIXkkkIVUUDJJJ4AA5zWt/ang//oZ9D/8ABhD/APFVi+HraH5P3YrD+OV7c2ul+H9MgmaOzvXme5iXgSmPy9m7uQCxOOmcHqBjyT7ND/zzFf/Z';
@@ -96,4 +96,31 @@ test('stores both encrypted photos and strokes bound to the collection id and st
   assert.equal(decoded.readUInt32BE(driverLengthOffset), jpeg.length);
   assert.deepEqual(decoded.subarray(driverStart, driverStart + jpeg.length), jpeg);
   assert.equal(decoded.subarray(driverStart + jpeg.length).toString(), '[[[1,1],[2,2]]]');
+});
+
+test('opens sealed evidence only for its collection and keeps version 1 readable', () => {
+  const authKey = Buffer.alloc(32, 17);
+  const id = 'd059f55b-5503-4a60-a0d9-4b52d25a13da';
+  const evidence = readEvidence({ declaration: true, signature: [[[1, 1], [2, 2]]],
+    photoBase64: image, driverPhotoBase64: image });
+  const opened = openCollectionEvidence(authKey, id, sealCollectionEvidence(authKey, id, evidence));
+  assert.equal(opened.version, 2);
+  assert.equal(opened.meterPhotoBase64, image);
+  assert.equal(opened.driverPhotoBase64, image);
+  assert.deepEqual(opened.signature, [[[1, 1], [2, 2]]]);
+  assert.throws(() => openCollectionEvidence(authKey, 'another-collection', sealCollectionEvidence(authKey, id, evidence)));
+
+  const key = createHmac('sha256', authKey).update('collection-evidence-key/v1').digest();
+  const nonce = Buffer.alloc(12, 3);
+  const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  cipher.setAAD(Buffer.from(`collection-evidence/v1:${id}`));
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(jpeg.length);
+  const chunks = [cipher.update(length), cipher.update(jpeg), cipher.update('[[[1,1],[2,2]]]'), cipher.final()];
+  const legacy = Buffer.concat([Buffer.from([1]), nonce, cipher.getAuthTag(), ...chunks]);
+  const legacyOpened = openCollectionEvidence(authKey, id, legacy);
+  assert.equal(legacyOpened.version, 1);
+  assert.equal(legacyOpened.meterPhotoBase64, image);
+  assert.equal(legacyOpened.driverPhotoBase64, null);
+  assert.deepEqual(legacyOpened.signature, [[[1, 1], [2, 2]]]);
 });

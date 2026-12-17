@@ -357,6 +357,7 @@ test('foundation flows against PostgreSQL', async (t) => {
   assert.ok(order.cancelledAt);
   assert.equal(order.collection, null);
   assert.equal(order.otp, undefined);
+  await request('GET', `/admin/orders/${booked.id}/evidence`, { cookie: superSession, expected: 404 });
   for (const session of [adminSession, orgSession, managerSession]) {
     await request('GET', '/admin/orders', { cookie: session, expected: 403 });
     await request('GET', orderPath, { cookie: session, expected: 403 });
@@ -669,6 +670,15 @@ test('foundation flows against PostgreSQL', async (t) => {
        assert.equal(collectedOrder.collection.certificateNo, result.certificateNo);
        assert.equal(collectedOrder.collection.statementNo, result.invoiceNo);
        await request('GET', `/tickets/${currentTicket.id}/collection/documents/invoice`, { cookie: superSession });
+       const evidencePath = `/admin/orders/${currentTicket.id}/evidence`;
+       const evidence = data(await request('GET', evidencePath, { cookie: superSession }));
+       assert.equal(evidence.collectionId, result.id);
+       assert.equal(evidence.meterPhotoBase64, photoBase64);
+       assert.equal(evidence.driverPhotoBase64, photoBase64);
+       assert.deepEqual(evidence.signature, collection.signature);
+       for (const session of [adminSession, orgSession, secondSession, managerSession]) {
+         await request('GET', evidencePath, { cookie: session, expected: 403 });
+       }
        assert.equal(responseCode(await redeem({ code: generation5 }, 409)), 'TICKET_NOT_OPEN');
       const after = data(await request('GET', '/credit/me', { cookie: orgSession }));
       assert.equal(after.reservedMl, before.reservedMl - 10000);
