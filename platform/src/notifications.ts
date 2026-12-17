@@ -2,7 +2,9 @@ import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { isOperator } from './access.js';
 import { asUser } from './auth.js';
-import { collectionDocument, type CollectionDocumentDetails } from './collection-documents.js';
+import { collectionDocument, collectionMedia, type CollectionDocumentDetails,
+  type CollectionMedia } from './collection-documents.js';
+import { openCollectionEvidence } from './collection-evidence.js';
 import { openCode } from './collection-fields.js';
 import { objectSchema, Problem } from './http.js';
 
@@ -384,10 +386,18 @@ export async function runNotificationWorker(input: {
         let attachments: EmailAttachment[] | undefined;
         if (job.event === 'station.collection_posted') {
           const { rows: [details] } = await db.query('SELECT * FROM moil.collection_email_document_details($1)',
-            [job.delivery_id]) as { rows: CollectionDocumentDetails[] };
+            [job.delivery_id]) as { rows: (CollectionDocumentDetails & { collectionId: string; sealed: Buffer | null })[] };
           if (!details) throw new Error('Collection documents are unavailable for this delivery.');
+          let media: CollectionMedia | undefined;
+          if (details.sealed && codeKey) {
+            try {
+              media = collectionMedia(openCollectionEvidence(codeKey, details.collectionId, Buffer.from(details.sealed)));
+            } catch {
+              // The text certificate still carries the evidence hashes.
+            }
+          }
           attachments = (['certificate', 'invoice'] as const).map((kind) => {
-            const { number, pdf } = collectionDocument(details, kind);
+            const { number, pdf } = collectionDocument(details, kind, undefined, media);
             return { name: `${number}.pdf`, content: pdf.toString('base64') };
           });
           text += '\n\nYour collection certificate and statement are attached as PDFs.';

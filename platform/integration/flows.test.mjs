@@ -687,10 +687,18 @@ test('foundation flows against PostgreSQL', async (t) => {
        assert.match(certificate.body, /Collection certificate/);
        assert.match(certificate.body, /Snapshot SHA-256/);
        assert.match(certificate.body, /re f/);
+       assert.match(certificate.body, /\/Subtype \/Image/);
+       assert.match(certificate.body, /\/Filter \/DCTDecode/);
+       assert.match(certificate.body, /\/Im1/);
+       assert.match(certificate.body, /\/Im2/);
+       assert.match(certificate.body, /\(Meter photo\) Tj/);
+       assert.match(certificate.body, /\(Driver photo\) Tj/);
+       assert.match(certificate.body, /\(Driver signature\) Tj/);
        await request('GET', `/tickets/${currentTicket.id}/collection/documents/certificate`, { cookie: secondSession, expected: 404 });
        const invoice = await request('GET', `/station/collections/${result.id}/documents/invoice`, { cookie: managerSession });
        assert.match(invoice.body, /Amount: USD \$325\.00/);
        assert.doesNotMatch(invoice.body, /VAT/);
+        assert.doesNotMatch(invoice.body, /\/Subtype \/Image/);
       await request('POST', `/tickets/${currentTicket.id}/cancel`, { cookie: orgSession, expected: 409 });
 
        const paymentBody = { reference: 'SYN-PAY-TEST-0001', amountCents: 32500, proofRef: 'SYN-PROOF-TEST-0001' };
@@ -838,6 +846,8 @@ test('foundation flows against PostgreSQL', async (t) => {
                assert.equal(documents.rows[0].certificateNo, result.certificateNo);
                assert.equal(documents.rows[0].invoiceNo, result.invoiceNo);
                assert.equal(documents.rows[0].grossCents, '32500');
+               assert.equal(documents.rows[0].collectionId, result.id);
+               assert.ok(Buffer.isBuffer(documents.rows[0].sealed) && documents.rows[0].sealed.length > 0);
              } else {
                assert.equal(documents.rowCount, 0);
              }

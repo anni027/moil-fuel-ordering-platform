@@ -196,7 +196,7 @@ function completeJpeg(bytes: Buffer) {
     } else if (marker === 0xda) {
       assertJpeg(frame);
       readScan(bytes, position, header, frame, quant, tables, restartInterval ?? 0);
-      return { width: frame.width, height: frame.height };
+      return { width: frame.width, height: frame.height, components: frame.components.size };
     } else {
       // Standard metadata may be present, but cannot be read from the API.
       assertJpeg((marker >= 0xe0 && marker <= 0xef) || marker === 0xfe);

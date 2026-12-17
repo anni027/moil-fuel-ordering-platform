@@ -18,7 +18,7 @@ const mutate = (index, byte) => {
 };
 
 test('validates baseline JPEG dimensions, headers, exact entropy completion and canonical base64', () => {
-  assert.deepEqual(readCollectionPhoto(image), { width: 17, height: 11, bytes: jpeg });
+  assert.deepEqual(readCollectionPhoto(image), { width: 17, height: 11, components: 1, bytes: jpeg });
   assert.equal(readCollectionPhoto(`data:image/jpeg;base64,${image}`), null);
   assert.equal(readCollectionPhoto(`${image}\n`), null);
   assert.equal(readCollectionPhoto(b64(Buffer.alloc(maxPhotoBytes + 1))), null);

@@ -5,7 +5,7 @@ import { audit, isOperator } from './access.js';
 import { asUser } from './auth.js';
 import { idempotencyKey } from './bookings.js';
 import { priceBooking, type Product, type VatMode } from './booking-money.js';
-import { collectionDocument, type CollectionDocumentDetails } from './collection-documents.js';
+import { collectionDocument, collectionMedia, type CollectionDocumentDetails } from './collection-documents.js';
 import { collectionBodyLimit, evidenceFields, openCollectionEvidence, readEvidence, sealCollectionEvidence, sha256,
   type EvidenceInput } from './collection-evidence.js';
 import { context, denied, missing, objectSchema, Problem, uuid } from './http.js';
@@ -206,7 +206,19 @@ export function registerCollectionPosting(api: FastifyInstance, site: Site & { o
             FROM moil.fuel_collections WHERE ${station ? 'id' : 'ticket_id'} = $1`, [req.params.id]);
           if (!row) throw missing();
           const reference = new URL(`/api/v1${prefix}/${req.params.id}${station ? '' : '/collection'}`, site.origin);
-          return collectionDocument(row, req.params.kind, reference.href);
+          let media;
+          if (req.params.kind === 'certificate') {
+            const { rows: [sealed] } = await db.query<{ sealed: Buffer | null }>(
+              'SELECT moil.collection_evidence_bytes($1) AS sealed', [row.id]);
+            if (sealed?.sealed) {
+              try {
+                media = collectionMedia(openCollectionEvidence(site.authKey, row.id, Buffer.from(sealed.sealed)));
+              } catch {
+                // A damaged payload must not block the document; its hashes remain on the certificate.
+              }
+            }
+          }
+          return collectionDocument(row, req.params.kind, reference.href, media);
         });
         return reply.type('application/pdf').header('Content-Disposition', `attachment; filename="${document.number}.pdf"`).send(document.pdf);
       });
