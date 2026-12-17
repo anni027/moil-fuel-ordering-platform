@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Chip, Icon, dt } from '../ui.jsx';
+import { Chip, dt } from '../ui.jsx';
 import { WORKSPACE_REFRESH_MS } from './auto-refresh.js';
 import { money } from './booking-values.js';
 import { bucketLabel } from './report-values.js';
@@ -154,11 +154,6 @@ export default function Reports({ onSessionExpired, ledgerTab = 'stations', onLe
 
   return (
     <div className="dash">
-      <div className="dash-note">
-        <Icon name="shield" size={15} />
-        <span><b>Staging only.</b> These figures cover synthetic staging activity and never include production data.</span>
-      </div>
-
       <header className="dash-head">
         <div>
           <h1 className="dash-title">Operations overview</h1>
