@@ -17,16 +17,10 @@
 .app-side { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto;
   background: var(--side); border: 1px solid var(--line); border-radius: var(--radius-l);
   box-shadow: var(--shadow); padding: 16px 12px 12px; display: flex; flex-direction: column;
-  /* Only the floating thumb is visible; the track and stepper buttons are gone. */
-  scrollbar-width: thin; scrollbar-color: var(--line-2) transparent;
+  /* Wheel, trackpad and touch still scroll; the bar itself is hidden. */
+  scrollbar-width: none; -ms-overflow-style: none;
   scroll-behavior: smooth; overscroll-behavior: contain; }
-.app-side::-webkit-scrollbar { width: 8px; height: 8px; }
-.app-side::-webkit-scrollbar-track { background: transparent; }
-.app-side::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 99px;
-  border: 2px solid transparent; background-clip: content-box; transition: background-color .15s ease; }
-.app-side::-webkit-scrollbar-thumb:hover { background: var(--muted-2); background-clip: content-box; }
-.app-side::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
-.app-side::-webkit-scrollbar-corner { background: transparent; }
+.app-side::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .app-brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 16px; }
 .app-brand b { display: block; font-size: 12.5px; letter-spacing: .02em; }
 .app-brand small { display: block; font-size: 10px; color: var(--muted-2); text-transform: uppercase;
